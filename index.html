@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#071827">
+  <meta name="description" content="Teste interno de velocidade da Husky Telecom: download, upload e ping.">
+  <title>Husky Telecom — Teste de velocidade</title>
+  <link rel="icon" type="image/png" href="logo.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #071827;
+      --bg-2: #0b2942;
+      --card: rgba(255, 255, 255, .075);
+      --card-border: rgba(255, 255, 255, .13);
+      --text: #f4fbff;
+      --muted: #a9c6d8;
+      --cyan: #31d7ff;
+      --blue: #168bff;
+      --green: #35e0a1;
+      --orange: #ffb454;
+      --danger: #ff7a7a;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100svh;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 50% -10%, rgba(49, 215, 255, .28), transparent 42rem),
+        radial-gradient(circle at 100% 100%, rgba(22, 139, 255, .18), transparent 30rem),
+        linear-gradient(160deg, var(--bg-2), var(--bg) 58%);
+    }
+
+    main {
+      width: min(100%, 560px);
+      min-height: 100svh;
+      margin: 0 auto;
+      padding: max(22px, env(safe-area-inset-top)) 18px max(20px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .logo {
+      width: 64px;
+      height: 64px;
+      flex: 0 0 auto;
+      border-radius: 50%;
+      box-shadow: 0 16px 38px rgba(0,0,0,.28);
+    }
+
+    .logo img { display: block; width: 100%; height: 100%; }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(1.55rem, 7vw, 2.15rem);
+      line-height: 1;
+      letter-spacing: -.035em;
+    }
+
+    h1 span { color: var(--cyan); }
+
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: .95rem;
+    }
+
+    .badge {
+      margin-left: auto;
+      padding: 7px 10px;
+      border: 1px solid rgba(49, 215, 255, .35);
+      border-radius: 999px;
+      color: #bdefff;
+      background: rgba(49, 215, 255, .1);
+      font-size: .72rem;
+      font-weight: 800;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .gauge-wrap {
+      position: relative;
+      width: min(82vw, 350px);
+      aspect-ratio: 1;
+      margin: clamp(24px, 6vh, 52px) auto 8px;
+    }
+
+    .gauge {
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+      filter: drop-shadow(0 0 18px rgba(49, 215, 255, .22));
+    }
+
+    .gauge circle {
+      fill: none;
+      stroke-linecap: round;
+    }
+
+    .gauge-track {
+      stroke: rgba(255,255,255,.11);
+      stroke-width: 13;
+    }
+
+    .gauge-value {
+      stroke: url(#gaugeGradient);
+      stroke-width: 13;
+      stroke-dasharray: 879.65;
+      stroke-dashoffset: 879.65;
+      transition: stroke-dashoffset .45s ease;
+    }
+
+    .gauge-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 42px;
+    }
+
+    .phase {
+      min-height: 1.25rem;
+      color: var(--cyan);
+      font-size: .82rem;
+      font-weight: 900;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+
+    .current {
+      margin-top: 4px;
+      font-size: clamp(3.6rem, 18vw, 5.6rem);
+      font-weight: 900;
+      line-height: .95;
+      letter-spacing: -.06em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .unit {
+      margin-top: 7px;
+      color: var(--muted);
+      font-weight: 800;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    .status {
+      min-height: 1.5rem;
+      margin: 4px 0 18px;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .status.error { color: var(--danger); }
+
+    .results {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .result {
+      min-width: 0;
+      padding: 16px 8px 14px;
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      background: var(--card);
+      text-align: center;
+      backdrop-filter: blur(14px);
+    }
+
+    .result.active {
+      border-color: rgba(49, 215, 255, .65);
+      box-shadow: inset 0 0 0 1px rgba(49, 215, 255, .18), 0 12px 30px rgba(0,0,0,.18);
+    }
+
+    .result-label {
+      color: var(--muted);
+      font-size: .72rem;
+      font-weight: 900;
+      letter-spacing: .11em;
+      text-transform: uppercase;
+    }
+
+    .result-value {
+      margin-top: 7px;
+      font-size: clamp(1.45rem, 7vw, 2rem);
+      font-weight: 900;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .result-unit {
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: .78rem;
+      font-weight: 700;
+    }
+
+    button {
+      width: 100%;
+      margin-top: 18px;
+      border: 0;
+      border-radius: 999px;
+      padding: 18px 24px;
+      color: #032033;
+      background: linear-gradient(90deg, var(--cyan), var(--green));
+      box-shadow: 0 16px 36px rgba(49, 215, 255, .24);
+      font: inherit;
+      font-size: 1.08rem;
+      font-weight: 950;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    button:active { transform: scale(.985); }
+    button:disabled { cursor: wait; opacity: .68; }
+
+    footer {
+      margin-top: auto;
+      padding-top: 28px;
+      text-align: center;
+    }
+
+    .powered {
+      color: var(--muted);
+      font-size: .82rem;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .powered strong {
+      color: var(--text);
+      font-size: 1rem;
+      letter-spacing: .16em;
+    }
+
+    .note {
+      margin: 9px auto 0;
+      max-width: 430px;
+      color: rgba(169, 198, 216, .72);
+      font-size: .74rem;
+      line-height: 1.45;
+    }
+
+    @media (max-width: 390px) {
+      .badge { display: none; }
+      .results { gap: 7px; }
+      .result { border-radius: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="logo">
+        <img src="logo.png" alt="Logo da Husky Telecom: husky de perfil em círculo azul">
+      </div>
+      <div>
+        <h1>HUSKY <span>TELECOM</span></h1>
+        <p class="subtitle">Teste de velocidade</p>
+      </div>
+      <div class="badge">Uso interno</div>
+    </header>
+
+    <section class="gauge-wrap" aria-label="Velocidade atual">
+      <svg class="gauge" viewBox="0 0 300 300" aria-hidden="true">
+        <defs>
+          <linearGradient id="gaugeGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#168bff"/>
+            <stop offset="55%" stop-color="#31d7ff"/>
+            <stop offset="100%" stop-color="#35e0a1"/>
+          </linearGradient>
+        </defs>
+        <circle class="gauge-track" cx="150" cy="150" r="140"></circle>
+        <circle id="gaugeValue" class="gauge-value" cx="150" cy="150" r="140"></circle>
+      </svg>
+      <div class="gauge-center">
+        <div id="phase" class="phase">Pronto</div>
+        <div id="current" class="current">0</div>
+        <div id="currentUnit" class="unit">Mbps</div>
+      </div>
+    </section>
+
+    <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
+
+    <section class="results" aria-label="Resultados">
+      <article id="pingCard" class="result">
+        <div class="result-label">Ping</div>
+        <div id="ping" class="result-value">—</div>
+        <div class="result-unit">ms</div>
+      </article>
+      <article id="downloadCard" class="result">
+        <div class="result-label">Download</div>
+        <div id="download" class="result-value">—</div>
+        <div class="result-unit">Mbps</div>
+      </article>
+      <article id="uploadCard" class="result">
+        <div class="result-label">Upload</div>
+        <div id="upload" class="result-value">—</div>
+        <div class="result-unit">Mbps</div>
+      </article>
+    </section>
+
+    <button id="start" type="button">Iniciar teste</button>
+
+    <footer>
+      <div class="powered">Powered by: <strong>BETOVI</strong></div>
+      <p class="note">Medição feita contra a rede da Cloudflare. Para conferir o plano, faça o teste perto do roteador e sem outros downloads rodando.</p>
+    </footer>
+  </main>
+
+  <script type="module">
+    import SpeedTest from './speedtest.js';
+
+    const $ = (id) => document.getElementById(id);
+    const startButton = $('start');
+    const status = $('status');
+    const phase = $('phase');
+    const current = $('current');
+    const currentUnit = $('currentUnit');
+    const gaugeValue = $('gaugeValue');
+    const circumference = 879.65;
+
+    let engine = null;
+    let pollTimer = null;
+    let currentPhase = 'idle';
+
+    // Ordem igual à do Speedtest: primeiro o ping inteiro, depois todo o
+    // download e só no fim todo o upload. Nada de intercalar as fases.
+    const measurements = [
+      { type: 'latency', numPackets: 1 },
+      { type: 'latency', numPackets: 12 },
+      { type: 'download', bytes: 1e5, count: 4 },
+      { type: 'download', bytes: 1e6, count: 4 },
+      { type: 'download', bytes: 1e7, count: 3 },
+      { type: 'download', bytes: 2.5e7, count: 2 },
+      { type: 'download', bytes: 1e8, count: 1 },
+      { type: 'upload', bytes: 1e5, count: 4 },
+      { type: 'upload', bytes: 1e6, count: 3 },
+      { type: 'upload', bytes: 1e7, count: 2 },
+      { type: 'upload', bytes: 2.5e7, count: 2 },
+      { type: 'upload', bytes: 5e7, count: 1 }
+    ];
+
+    function formatMbps(bps) {
+      if (!Number.isFinite(bps) || bps <= 0) return null;
+      const mbps = bps / 1e6;
+      return mbps >= 100 ? Math.round(mbps).toString() : mbps.toFixed(1).replace('.', ',');
+    }
+
+    function setGauge(mbps) {
+      const safe = Number.isFinite(mbps) && mbps > 0 ? mbps : 0;
+      // Escala logarítmica: o ponteiro anda bem tanto em plano baixo quanto em gigabit.
+      const progress = Math.min(1, Math.log10(safe + 1) / 3);
+      gaugeValue.style.strokeDashoffset = String(circumference * (1 - progress));
+    }
+
+    function setActiveCard(name) {
+      for (const card of document.querySelectorAll('.result')) card.classList.remove('active');
+      if (name) $(`${name}Card`).classList.add('active');
+    }
+
+    function readResults(results) {
+      let ping = null;
+      let download = null;
+      let upload = null;
+      try { ping = results.getUnloadedLatency(); } catch {}
+      try { download = results.getDownloadBandwidth(); } catch {}
+      try { upload = results.getUploadBandwidth(); } catch {}
+      return { ping, download, upload };
+    }
+
+    function update(results, type = currentPhase) {
+      const { ping, download, upload } = readResults(results);
+
+      if (Number.isFinite(ping) && ping > 0) $('ping').textContent = Math.round(ping);
+      const downloadText = formatMbps(download);
+      const uploadText = formatMbps(upload);
+      if (downloadText) $('download').textContent = downloadText;
+      if (uploadText) $('upload').textContent = uploadText;
+
+      if (type === 'latency') {
+        currentPhase = 'latency';
+        phase.textContent = 'Ping';
+        current.textContent = Number.isFinite(ping) && ping > 0 ? Math.round(ping) : '…';
+        currentUnit.textContent = 'ms';
+        setGauge(0);
+        setActiveCard('ping');
+        status.textContent = '1 de 3 — medindo o ping…';
+      } else if (type === 'upload') {
+        currentPhase = 'upload';
+        phase.textContent = 'Upload';
+        current.textContent = uploadText || '…';
+        currentUnit.textContent = 'Mbps';
+        setGauge(upload / 1e6);
+        setActiveCard('upload');
+        status.textContent = '3 de 3 — medindo o upload…';
+      } else if (type === 'download') {
+        currentPhase = 'download';
+        phase.textContent = 'Download';
+        current.textContent = downloadText || '…';
+        currentUnit.textContent = 'Mbps';
+        setGauge(download / 1e6);
+        setActiveCard('download');
+        status.textContent = '2 de 3 — medindo o download…';
+      }
+    }
+
+    function finish(results) {
+      clearInterval(pollTimer);
+      update(results, 'download');
+      const { ping, download, upload } = readResults(results);
+      phase.textContent = 'Resultado';
+      current.textContent = formatMbps(download) || '—';
+      currentUnit.textContent = 'Mbps download';
+      setGauge(download / 1e6);
+      setActiveCard(null);
+      status.classList.remove('error');
+      status.textContent = Number.isFinite(ping) && download && upload
+        ? 'Teste concluído.'
+        : 'Teste concluído, mas algum resultado não foi medido.';
+      startButton.disabled = false;
+      startButton.textContent = 'Testar novamente';
+    }
+
+    function fail(message) {
+      clearInterval(pollTimer);
+      phase.textContent = 'Erro';
+      status.classList.add('error');
+      status.textContent = message || 'Não deu para concluir o teste. Confira a conexão e tente de novo.';
+      startButton.disabled = false;
+      startButton.textContent = 'Tentar novamente';
+      setActiveCard(null);
+    }
+
+    startButton.addEventListener('click', () => {
+      $('ping').textContent = '—';
+      $('download').textContent = '—';
+      $('upload').textContent = '—';
+      current.textContent = '…';
+      currentUnit.textContent = 'Mbps';
+      phase.textContent = 'Ping';
+      status.classList.remove('error');
+      status.textContent = '1 de 3 — medindo o ping…';
+      startButton.disabled = true;
+      startButton.textContent = 'Testando…';
+      setGauge(0);
+      currentPhase = 'latency';
+
+      try {
+        engine = new SpeedTest({
+          autoStart: false,
+          measurements,
+          bandwidthFinishRequestDuration: 750,
+          abortRequestDuration: 6000,
+          measureDownloadLoadedLatency: false,
+          measureUploadLoadedLatency: false
+        });
+
+        engine.onResultsChange = ({ type }) => update(engine.results, type);
+        engine.onFinish = (results) => finish(results);
+        engine.onError = (error) => {
+          // Erros isolados de uma medição não precisam derrubar o teste inteiro.
+          console.warn('Speedtest:', error);
+        };
+
+        pollTimer = setInterval(() => {
+          if (engine && engine.isRunning) update(engine.results, currentPhase);
+        }, 350);
+
+        engine.play();
+      } catch (error) {
+        console.error(error);
+        fail('Não deu para iniciar o teste neste navegador.');
+      }
+    });
+  </script>
+</body>
+</html>
