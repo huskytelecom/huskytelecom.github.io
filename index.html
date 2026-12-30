@@ -181,6 +181,13 @@
 
     .status.error { color: var(--danger); }
 
+
+    .grade { display:none; width:fit-content; margin:0 auto 16px; padding:10px 22px; border-radius:999px; font-size:1.05rem; font-weight:950; letter-spacing:.04em; }
+    .grade.show { display:block; }
+    .grade.excelente { color:#052e1b; background:linear-gradient(90deg,#35e0a1,#7CFC9A); }
+    .grade.bom { color:#032033; background:linear-gradient(90deg,#31d7ff,#35e0a1); }
+    .grade.medio { color:#3a2400; background:linear-gradient(90deg,#ffb454,#ffd166); }
+    .grade.ruim { color:#3d0606; background:linear-gradient(90deg,#ff7a7a,#ffb454); }
     .results {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -307,7 +314,14 @@
 
     @media (max-width: 390px) {
       .badge { display: none; }
-      .results { gap: 7px; }
+  
+    .grade { display:none; width:fit-content; margin:0 auto 16px; padding:10px 22px; border-radius:999px; font-size:1.05rem; font-weight:950; letter-spacing:.04em; }
+    .grade.show { display:block; }
+    .grade.excelente { color:#052e1b; background:linear-gradient(90deg,#35e0a1,#7CFC9A); }
+    .grade.bom { color:#032033; background:linear-gradient(90deg,#31d7ff,#35e0a1); }
+    .grade.medio { color:#3a2400; background:linear-gradient(90deg,#ffb454,#ffd166); }
+    .grade.ruim { color:#3d0606; background:linear-gradient(90deg,#ff7a7a,#ffb454); }
+    .results { gap: 7px; }
       .result { border-radius: 16px; }
     }
   </style>
@@ -345,6 +359,8 @@
     </section>
 
     <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
+
+    <div id="grade" class="grade" aria-live="polite"></div>
 
     <section class="results" aria-label="Resultados">
       <article id="pingCard" class="result">
@@ -485,6 +501,14 @@
       }
     }
 
+
+    function gradeFor(ping, downloadBps){
+      const mbps=(downloadBps||0)/1e6;
+      if(mbps>=100 && ping<=30) return ['Excelente','excelente'];
+      if(mbps>=50 && ping<=60) return ['Bom','bom'];
+      if(mbps>=20) return ['Médio','medio'];
+      return ['Ruim','ruim'];
+    }
     function finish(results) {
       clearInterval(pollTimer);
       update(results, 'download');
@@ -502,6 +526,12 @@
       status.textContent = Number.isFinite(ping) && download && upload
         ? 'Teste concluído. Resultado pelo pico da conexão.'
         : 'Teste concluído, mas algum resultado não foi medido.';
+      if(Number.isFinite(ping) && download){
+        const [label, cls] = gradeFor(ping, download);
+        const grade = $('grade');
+        grade.textContent = label;
+        grade.className = `grade show ${cls}`;
+      }
       saveHistory(ping, download, upload);
       startButton.disabled = false;
       startButton.textContent = 'Testar novamente';
@@ -547,6 +577,7 @@
     renderHistory();
 
     startButton.addEventListener('click', () => {
+      $('grade').className = 'grade';
       $('ping').textContent = '—';
       $('download').textContent = '—';
       $('upload').textContent = '—';
