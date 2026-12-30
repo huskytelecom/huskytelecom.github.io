@@ -33,6 +33,11 @@ h2{margin:30px 0 4px;font-size:1.45rem}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .btn.secondary{background:rgba(16,52,86,.75);color:#dceeff;border:1px solid rgba(49,215,255,.45)}
 .btn.whats{background:#25d366;color:#06351b}
+
+.prices{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.price{padding:14px 10px;border:1px solid rgba(49,215,255,.35);border-radius:18px;background:rgba(16,52,86,.55)}
+.price b{display:block;font-size:1.35rem;color:#fff}
+.price span{display:block;margin-top:4px;color:var(--muted);font-size:.82rem;line-height:1.35}
 .back{display:block;margin-top:24px;text-align:center;color:var(--cyan);font-weight:800;text-decoration:none}
 footer{margin-top:28px;text-align:center}
 .pill{display:inline-flex;align-items:center;gap:10px;padding:12px 22px;border:1px solid rgba(49,215,255,.45);border-radius:999px;color:#dceeff;background:rgba(16,52,86,.65);text-decoration:none}
@@ -69,7 +74,11 @@ footer{margin-top:28px;text-align:center}
 <section class="card">
 <img class="icon" src="../logo.png" alt="Husky da Husky Telecom">
 <h3>Quero internet</h3>
-<p>Provedor local só do bairro Cidade Jardim Marília, em Luziânia/GO. <strong>TV a partir de R$ 35</strong>, pra TV Box, Android TV e smartphone, e <strong>internet com planos a partir de R$ 80/mês</strong>. Chama no WhatsApp e pede o que você quer.</p>
+<p>Provedor local só do bairro Cidade Jardim Marília, em Luziânia/GO.</p>
+<div class="prices">
+<div class="price"><b>TV · R$ 35</b><span>a partir de<br>TV Box, Android TV<br>e smartphone</span></div>
+<div class="price"><b>Internet · R$ 80</b><span>planos a partir de<br>por mês</span></div>
+</div>
 <div class="split">
 <a class="btn whats" href="https://wa.me/5561996914938?text=Ol%C3%A1!%20Vi%20a%20Husky%20Telecom%20e%20quero%20pedir%20TV." target="_blank" rel="noopener">Pedir TV</a>
 <a class="btn whats" href="https://wa.me/5561996914938?text=Ol%C3%A1!%20Vi%20a%20Husky%20Telecom%20e%20quero%20pedir%20internet%20no%20bairro%20Cidade%20Jardim%20Mar%C3%ADlia%2C%20em%20Luzi%C3%A2nia%2FGO." target="_blank" rel="noopener">Pedir INTERNET</a>
