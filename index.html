@@ -397,6 +397,8 @@
     let engine = null;
     let pollTimer = null;
     let currentPhase = 'idle';
+    let peakDownload = 0;
+    let peakUpload = 0;
 
     // Ordem igual à do Speedtest: primeiro o ping inteiro, depois todo o
     // download e só no fim todo o upload. Nada de intercalar as fases.
@@ -447,8 +449,12 @@
       const { ping, download, upload } = readResults(results);
 
       if (Number.isFinite(ping) && ping > 0) $('ping').textContent = Math.round(ping);
-      const downloadText = formatMbps(download);
-      const uploadText = formatMbps(upload);
+      // O resultado do teste é o PICO: o maior valor que a conexão bateu
+      // durante a medição, não a média final.
+      if (Number.isFinite(download) && download > peakDownload) peakDownload = download;
+      if (Number.isFinite(upload) && upload > peakUpload) peakUpload = upload;
+      const downloadText = formatMbps(peakDownload || download);
+      const uploadText = formatMbps(peakUpload || upload);
       if (downloadText) $('download').textContent = downloadText;
       if (uploadText) $('upload').textContent = uploadText;
 
@@ -465,7 +471,7 @@
         phase.textContent = 'Upload';
         current.textContent = uploadText || '…';
         currentUnit.textContent = 'Mbps';
-        setGauge(upload / 1e6);
+        setGauge((peakUpload || upload) / 1e6);
         setActiveCard('upload');
         status.textContent = '3 de 3 — medindo o upload…';
       } else if (type === 'download') {
@@ -473,7 +479,7 @@
         phase.textContent = 'Download';
         current.textContent = downloadText || '…';
         currentUnit.textContent = 'Mbps';
-        setGauge(download / 1e6);
+        setGauge((peakDownload || download) / 1e6);
         setActiveCard('download');
         status.textContent = '2 de 3 — medindo o download…';
       }
@@ -482,15 +488,19 @@
     function finish(results) {
       clearInterval(pollTimer);
       update(results, 'download');
-      const { ping, download, upload } = readResults(results);
-      phase.textContent = 'Resultado';
+      const { ping, download: finalDownload, upload: finalUpload } = readResults(results);
+      const download = peakDownload || finalDownload;
+      const upload = peakUpload || finalUpload;
+      $('download').textContent = formatMbps(download) || '—';
+      $('upload').textContent = formatMbps(upload) || '—';
+      phase.textContent = 'Resultado (pico)';
       current.textContent = formatMbps(download) || '—';
       currentUnit.textContent = 'Mbps download';
       setGauge(download / 1e6);
       setActiveCard(null);
       status.classList.remove('error');
       status.textContent = Number.isFinite(ping) && download && upload
-        ? 'Teste concluído.'
+        ? 'Teste concluído. Resultado pelo pico da conexão.'
         : 'Teste concluído, mas algum resultado não foi medido.';
       saveHistory(ping, download, upload);
       startButton.disabled = false;
@@ -548,6 +558,8 @@
       startButton.disabled = true;
       startButton.textContent = 'Testando…';
       setGauge(0);
+      peakDownload = 0;
+      peakUpload = 0;
       currentPhase = 'latency';
 
       try {
