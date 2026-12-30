@@ -272,6 +272,25 @@
       line-height: 1.45;
     }
 
+
+    .betovi-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 22px;
+      border: 1px solid rgba(49, 215, 255, .45);
+      border-radius: 999px;
+      color: #dceeff;
+      background: rgba(16, 52, 86, .65);
+      font-size: .95rem;
+      text-decoration: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .betovi-pill:active { transform: scale(.98); }
+    .betovi-pill strong { color: #fff; letter-spacing: .14em; }
+    .betovi-pill .arrow { color: var(--cyan); font-size: 1.25rem; line-height: 1; }
+    .betovi-pill svg { width: 26px; height: 26px; flex: 0 0 auto; }
+
     @media (max-width: 390px) {
       .badge { display: none; }
       .results { gap: 7px; }
@@ -334,7 +353,11 @@
     <button id="start" type="button">Iniciar teste</button>
 
     <footer>
-      <div class="powered">Powered by: <strong>BETOVI</strong></div>
+      <a class="betovi-pill" href="https://betovistore.github.io/" target="_blank" rel="noopener" aria-label="Feito pelo Betovi, abrir a Betovi Store">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><g fill="#31d7ff"><ellipse cx="50" cy="68" rx="24" ry="19"/><ellipse cx="18" cy="42" rx="10" ry="14" transform="rotate(-18 18 42)"/><ellipse cx="38" cy="28" rx="11" ry="15" transform="rotate(-6 38 28)"/><ellipse cx="62" cy="28" rx="11" ry="15" transform="rotate(6 62 28)"/><ellipse cx="82" cy="42" rx="10" ry="14" transform="rotate(18 82 42)"/></g></svg>
+        <span>Feito pelo <strong>BETOVI</strong></span>
+        <span class="arrow" aria-hidden="true">›</span>
+      </a>
     </footer>
   </main>
 
