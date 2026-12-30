@@ -103,6 +103,14 @@
       white-space: nowrap;
     }
 
+
+    .info-bar { margin-top:18px; padding:14px 18px; border:1px solid rgba(49,215,255,.4); border-radius:22px; background:rgba(16,52,86,.6); display:flex; align-items:center; gap:16px; }
+    .info-clock { font-size:1.55rem; font-weight:950; line-height:1; font-variant-numeric:tabular-nums; }
+    .info-sub { margin-top:4px; color:var(--muted); font-size:.78rem; font-weight:700; }
+    .info-divider { width:1px; align-self:stretch; background:rgba(255,255,255,.18); }
+    .info-weather { display:flex; align-items:center; gap:12px; min-width:0; }
+    .info-weather-icon { font-size:1.9rem; line-height:1; }
+    .info-temp { font-size:1.55rem; font-weight:950; line-height:1; }
     .gauge-wrap {
       position: relative;
       width: min(82vw, 350px);
@@ -327,6 +335,13 @@
       <div class="badge">Uso interno</div>
     </header>
 
+
+    <section class="info-bar" aria-label="Horário de Brasília e clima em Luziânia">
+      <div><div id="clock" class="info-clock">--:--</div><div class="info-sub">Brasília</div></div>
+      <div class="info-divider"></div>
+      <div class="info-weather"><div id="weatherIcon" class="info-weather-icon">◐</div><div><div id="weatherTemp" class="info-temp">--°C</div><div id="weatherText" class="info-sub">Luziânia/GO</div></div></div>
+    </section>
+
     <section class="gauge-wrap" aria-label="Velocidade atual">
       <svg class="gauge" viewBox="0 0 300 300" aria-hidden="true">
         <defs>
@@ -521,6 +536,24 @@
     }
 
 
+
+    function updateClock(){
+      $('clock').textContent = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(new Date());
+    }
+    updateClock(); setInterval(updateClock, 10000);
+    async function updateWeather(){
+      try{
+        const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=-16.2527&longitude=-47.9503&current=temperature_2m,weather_code&timezone=America%2FSao_Paulo');
+        const data = await r.json();
+        const code = data.current.weather_code;
+        const map = [[0,'☀️','Ensolarado'],[1,'🌤️','Quase limpo'],[2,'⛅','Parcialmente nublado'],[3,'☁️','Nublado'],[45,'🌫️','Neblina'],[48,'🌫️','Neblina'],[51,'🌦️','Garoa'],[53,'🌦️','Garoa'],[55,'🌦️','Garoa'],[61,'🌧️','Chuva fraca'],[63,'🌧️','Chuva'],[65,'🌧️','Chuva forte'],[80,'🌦️','Pancadas de chuva'],[81,'🌧️','Pancadas de chuva'],[82,'⛈️','Chuva forte'],[95,'⛈️','Trovoada'],[96,'⛈️','Trovoada'],[99,'⛈️','Trovoada']];
+        const found = map.find(([c])=>c===code) || [null,'🌡️','Agora'];
+        $('weatherIcon').textContent = found[1];
+        $('weatherTemp').textContent = `${Math.round(data.current.temperature_2m)}°C`;
+        $('weatherText').textContent = `Luziânia/GO · ${found[2]}`;
+      }catch{ $('weatherText').textContent='Luziânia/GO'; }
+    }
+    updateWeather(); setInterval(updateWeather, 15*60*1000);
     const historyKey = 'husky-telecom-speedtest-history';
     function loadHistory(){ try { const v=JSON.parse(localStorage.getItem(historyKey)||'[]'); return Array.isArray(v)?v:[]; } catch { return []; } }
     function renderHistory(){
