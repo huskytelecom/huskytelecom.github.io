@@ -244,6 +244,20 @@
     button:active { transform: scale(.985); }
     button:disabled { cursor: wait; opacity: .68; }
 
+
+    .history-button { margin-top:12px; padding:14px 24px; color:#dceeff; background:rgba(16,52,86,.65); border:1px solid rgba(49,215,255,.45); box-shadow:none; font-size:1rem; }
+    .history { margin-top:14px; padding:16px; border:1px solid var(--card-border); border-radius:20px; background:var(--card); }
+    .history[hidden] { display:none; }
+    .history-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .history h2 { margin:0; font-size:1rem; }
+    .clear-history { width:auto; margin:0; padding:8px 14px; color:#bdefff; background:rgba(49,215,255,.12); box-shadow:none; font-size:.82rem; }
+    .history-empty { margin:14px 0 2px; color:var(--muted); text-align:center; }
+    .history-list { margin:12px 0 0; padding:0; list-style:none; display:grid; gap:9px; }
+    .history-item { padding:12px; border-radius:14px; background:rgba(255,255,255,.055); }
+    .history-date { color:var(--muted); font-size:.78rem; font-weight:700; }
+    .history-values { margin-top:5px; display:flex; flex-wrap:wrap; gap:6px 14px; font-weight:850; font-variant-numeric:tabular-nums; }
+    .history-values span b { color:var(--cyan); }
+
     footer {
       margin-top: auto;
       padding-top: 28px;
@@ -351,6 +365,13 @@
     </section>
 
     <button id="start" type="button">Iniciar teste</button>
+
+    <button id="historyButton" class="history-button" type="button" aria-expanded="false">Ver histórico de testes</button>
+    <section id="historyPanel" class="history" hidden aria-label="Histórico de testes">
+      <div class="history-head"><h2>Histórico neste aparelho</h2><button id="clearHistory" class="clear-history" type="button">Limpar</button></div>
+      <p id="historyEmpty" class="history-empty">Nenhum teste salvo ainda. Faça um teste e ele aparece aqui.</p>
+      <ul id="historyList" class="history-list"></ul>
+    </section>
 
     <footer>
       <a class="betovi-pill" href="https://betovistore.github.io/" target="_blank" rel="noopener" aria-label="Feito pelo Betovi, abrir a Betovi Store">
@@ -471,6 +492,7 @@
       status.textContent = Number.isFinite(ping) && download && upload
         ? 'Teste concluído.'
         : 'Teste concluído, mas algum resultado não foi medido.';
+      saveHistory(ping, download, upload);
       startButton.disabled = false;
       startButton.textContent = 'Testar novamente';
     }
@@ -484,6 +506,35 @@
       startButton.textContent = 'Tentar novamente';
       setActiveCard(null);
     }
+
+
+    const historyKey = 'husky-telecom-speedtest-history';
+    function loadHistory(){ try { const v=JSON.parse(localStorage.getItem(historyKey)||'[]'); return Array.isArray(v)?v:[]; } catch { return []; } }
+    function renderHistory(){
+      const items=loadHistory(); const list=$('historyList'); list.innerHTML='';
+      $('historyEmpty').hidden=items.length>0; $('clearHistory').hidden=items.length===0;
+      for(const item of items){
+        const li=document.createElement('li'); li.className='history-item';
+        const date=new Date(item.date).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+        li.innerHTML=`<div class="history-date">${date}</div><div class="history-values"><span>Ping <b>${item.ping} ms</b></span><span>Download <b>${item.download} Mbps</b></span><span>Upload <b>${item.upload} Mbps</b></span></div>`;
+        list.appendChild(li);
+      }
+    }
+    function saveHistory(ping,download,upload){
+      if(!(Number.isFinite(ping)&&download&&upload)) return;
+      const items=loadHistory();
+      items.unshift({date:new Date().toISOString(),ping:Math.round(ping),download:formatMbps(download),upload:formatMbps(upload)});
+      try{localStorage.setItem(historyKey,JSON.stringify(items.slice(0,30)));}catch{}
+      renderHistory();
+    }
+    $('historyButton').addEventListener('click',()=>{
+      const panel=$('historyPanel'); panel.hidden=!panel.hidden;
+      $('historyButton').setAttribute('aria-expanded',String(!panel.hidden));
+      $('historyButton').textContent=panel.hidden?'Ver histórico de testes':'Esconder histórico';
+      if(!panel.hidden) renderHistory();
+    });
+    $('clearHistory').addEventListener('click',()=>{ try{localStorage.removeItem(historyKey);}catch{} renderHistory(); });
+    renderHistory();
 
     startButton.addEventListener('click', () => {
       $('ping').textContent = '—';
