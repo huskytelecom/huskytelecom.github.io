@@ -114,7 +114,7 @@
     .gauge-wrap {
       position: relative;
       width: min(64vw, 275px);
-      aspect-ratio: 1;
+      aspect-ratio: 1; background: radial-gradient(circle, rgba(49, 215, 255, .15), transparent 68%); border-radius: 50%;
       margin: clamp(14px, 3vh, 28px) auto 4px;
     }
 
@@ -122,7 +122,7 @@
       width: 100%;
       height: 100%;
       transform: rotate(-90deg);
-      filter: drop-shadow(0 0 18px rgba(49, 215, 255, .22));
+      transform: rotate(-90deg) translateZ(0);
     }
 
     .gauge circle {
@@ -140,7 +140,7 @@
       stroke-width: 13;
       stroke-dasharray: 879.65;
       stroke-dashoffset: 879.65;
-      will-change: stroke-dashoffset;
+      /* sem filtro nem will-change: repaint barato do arco a cada quadro */
     }
 
     .gauge-center {
@@ -168,7 +168,7 @@
       font-size: clamp(3.6rem, 18vw, 5.6rem);
       font-weight: 900;
       line-height: .95;
-      letter-spacing: -.06em;
+      letter-spacing: -.06em; width: 100%; text-align: center; contain: layout style;
       font-variant-numeric: tabular-nums;
     }
 
@@ -203,7 +203,7 @@
       border-radius: 20px;
       background: var(--card);
       text-align: center;
-      backdrop-filter: blur(14px);
+      /* sem backdrop-filter: menos custo de composição durante o teste */
     }
 
     .result.active {
@@ -412,13 +412,13 @@
     const current = $('current');
     const currentUnit = $('currentUnit');
     const gaugeValue = $('gaugeValue');
-    const circumference = 879.65;
+    const circumference = 879.65; const pingEl = $('ping'); const downloadEl = $('download'); const uploadEl = $('upload'); const cards = { ping: $('pingCard'), download: $('downloadCard'), upload: $('uploadCard') }; let activeCardName = ''; let lastUpdateAt = 0; let lastUpdateType = ''; function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 
     let engine = null;
     let pollTimer = null;
     let currentPhase = 'idle';
     let peakDownload = 0;
-    let peakUpload = 0;  /* Animação do velocímetro: ponteiro e número interpolados quadro a quadro.    O número só caminha até o valor real medido; o ponteiro sobe rápido    perto do fim da escala no início de cada fase e assenta suave no real. */ let gaugeDisplayMbps = 0; let gaugeTargetMbps = 0; let gaugeProgress = 0; let gaugeTargetProgress = 0; let gaugeFrame = 0; let gaugeLastTime = 0; let gaugeShowNumber = false; let gaugeSweepPhase = ''; let gaugeSweepStart = 0; let gaugeSweepFrom = 0; const gaugeReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;  function startGaugeSweep(name) {   if (gaugeSweepPhase === name) return;   gaugeSweepPhase = name;   gaugeShowNumber = true;   gaugeDisplayMbps = 0;   if (gaugeReducedMotion) { gaugeSweepStart = 0; return; }   gaugeSweepFrom = gaugeProgress;   gaugeSweepStart = performance.now();   startGaugeAnimation(); }  function cancelGaugeSweep() {   gaugeSweepStart = 0;   startGaugeAnimation(); }  function resetGaugeAnimation() {   gaugeDisplayMbps = 0;   gaugeShowNumber = false;   gaugeSweepPhase = '';   gaugeSweepStart = 0; }  function startGaugeAnimation() {   if (!gaugeFrame) {     gaugeLastTime = performance.now();     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }  function stepGaugeAnimation(now) {   gaugeFrame = 0;   const dt = Math.min(64, Math.max(1, now - gaugeLastTime));   gaugeLastTime = now;   const numberAlpha = gaugeReducedMotion ? 1 : 1 - Math.exp(-dt / 130);   gaugeDisplayMbps += (gaugeTargetMbps - gaugeDisplayMbps) * numberAlpha;   if (Math.abs(gaugeTargetMbps - gaugeDisplayMbps) < 0.05) gaugeDisplayMbps = gaugeTargetMbps;   if (gaugeShowNumber && gaugeTargetMbps > 0) {     const text = formatMbps(gaugeDisplayMbps * 1000000);     if (text && current.textContent !== text) current.textContent = text;   }   if (gaugeSweepStart && now - gaugeSweepStart < 620) {     const t = (now - gaugeSweepStart) / 620;     const eased = 1 - Math.pow(1 - t, 3);     gaugeProgress = gaugeSweepFrom + (0.96 - gaugeSweepFrom) * eased;   } else {     gaugeSweepStart = 0;     const tau = gaugeProgress > gaugeTargetProgress ? 300 : 150;     const alpha = gaugeReducedMotion ? 1 : 1 - Math.exp(-dt / tau);     gaugeProgress += (gaugeTargetProgress - gaugeProgress) * alpha;     if (Math.abs(gaugeTargetProgress - gaugeProgress) < 0.0005) gaugeProgress = gaugeTargetProgress;   }   gaugeValue.style.strokeDashoffset = String(circumference * (1 - gaugeProgress));   if (gaugeSweepStart || gaugeProgress !== gaugeTargetProgress || gaugeDisplayMbps !== gaugeTargetMbps) {     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }
+    let peakUpload = 0;  /* Animação do velocímetro: ponteiro e número interpolados quadro a quadro.    O número só caminha até o valor real medido; o ponteiro sobe rápido    perto do fim da escala no início de cada fase e assenta suave no real. */ let gaugeDisplayMbps = 0; let gaugeTargetMbps = 0; let gaugeProgress = 0; let gaugeTargetProgress = 0; let gaugeFrame = 0; let gaugeLastTime = 0; let gaugeShowNumber = false; let gaugeSweepPhase = ''; let gaugeSweepStart = 0; let gaugeSweepFrom = 0; let gaugeNumberVelocity = 0; let gaugeProgressVelocity = 0; let gaugeLastOffset = -1; let gaugeLastNumberText = ''; const gaugeReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;  function startGaugeSweep(name) {   if (gaugeSweepPhase === name) return;   gaugeSweepPhase = name;   gaugeShowNumber = true;   gaugeDisplayMbps = 0;   if (gaugeReducedMotion) { gaugeSweepStart = 0; return; }   gaugeSweepFrom = gaugeProgress;   gaugeSweepStart = performance.now();   startGaugeAnimation(); }  function cancelGaugeSweep() {   gaugeSweepStart = 0;   startGaugeAnimation(); }  function resetGaugeAnimation() {   gaugeDisplayMbps = 0;   gaugeShowNumber = false;   gaugeSweepPhase = '';   gaugeSweepStart = 0; }  function startGaugeAnimation() {   if (!gaugeFrame) {     gaugeLastTime = performance.now();     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }  function stepGaugeAnimation(now) {   gaugeFrame = 0;   const dt = Math.min(50, Math.max(1, now - gaugeLastTime)); const step = dt / 1000;   gaugeLastTime = now;   if (gaugeReducedMotion) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } else { const omega = 12; gaugeNumberVelocity += (omega * omega * (gaugeTargetMbps - gaugeDisplayMbps) - 2 * omega * gaugeNumberVelocity) * step; const maxRate = 45 + Math.max(gaugeTargetMbps, gaugeDisplayMbps) * 0.6; if (gaugeNumberVelocity > maxRate) gaugeNumberVelocity = maxRate; else if (gaugeNumberVelocity < -maxRate) gaugeNumberVelocity = -maxRate; gaugeDisplayMbps += gaugeNumberVelocity * step; if ((gaugeNumberVelocity > 0 && gaugeDisplayMbps > gaugeTargetMbps) || (gaugeNumberVelocity < 0 && gaugeDisplayMbps < gaugeTargetMbps)) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } if (Math.abs(gaugeTargetMbps - gaugeDisplayMbps) < 0.05) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } }   if (gaugeShowNumber && gaugeTargetMbps > 0) {     const text = formatMbps(gaugeDisplayMbps * 1000000); if (text && text !== gaugeLastNumberText) { gaugeLastNumberText = text; current.textContent = text; }   }   if (gaugeSweepStart && now - gaugeSweepStart < 620) {     const t = (now - gaugeSweepStart) / 620;     const eased = 1 - Math.pow(1 - t, 3);     gaugeProgress = gaugeSweepFrom + (0.96 - gaugeSweepFrom) * eased;   } else {     gaugeSweepStart = 0;     if (gaugeReducedMotion) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } else { const omega = gaugeProgress > gaugeTargetProgress ? 6 : 10; gaugeProgressVelocity += (omega * omega * (gaugeTargetProgress - gaugeProgress) - 2 * omega * gaugeProgressVelocity) * step; gaugeProgress += gaugeProgressVelocity * step; if ((gaugeProgressVelocity > 0 && gaugeProgress > gaugeTargetProgress) || (gaugeProgressVelocity < 0 && gaugeProgress < gaugeTargetProgress)) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } if (Math.abs(gaugeTargetProgress - gaugeProgress) < 0.0005) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } }   }   const offset = Math.round(circumference * (1 - gaugeProgress) * 10) / 10; if (offset !== gaugeLastOffset) { gaugeLastOffset = offset; gaugeValue.style.strokeDashoffset = String(offset); }   if (gaugeSweepStart || gaugeProgress !== gaugeTargetProgress || gaugeDisplayMbps !== gaugeTargetMbps) {     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }
 
     // Ordem igual à do Speedtest: primeiro o ping inteiro, depois todo o
     // download e só no fim todo o upload. Nada de intercalar as fases.
@@ -451,67 +451,67 @@
     }
 
     function setActiveCard(name) {
-      for (const card of document.querySelectorAll('.result')) card.classList.remove('active');
-      if (name) $(`${name}Card`).classList.add('active');
+      if (activeCardName === (name || '')) return; if (activeCardName) cards[activeCardName].classList.remove('active'); activeCardName = name || '';
+      if (name) cards[name].classList.add('active');
     }
 
-    function readResults(results) {
+    function readResults(results, type) {
       let ping = null;
       let download = null;
       let upload = null;
-      try { ping = results.getUnloadedLatency(); } catch {}
-      try { download = results.getDownloadBandwidth(); } catch {}
-      try { upload = results.getUploadBandwidth(); } catch {}
+      try { if (!type || type === 'latency') ping = results.getUnloadedLatency(); } catch {}
+      try { if (!type || type === 'download') download = results.getDownloadBandwidth(); } catch {}
+      try { if (!type || type === 'upload') upload = results.getUploadBandwidth(); } catch {}
       return { ping, download, upload };
     }
 
-    function update(results, type = currentPhase) {
-      const { ping, download, upload } = readResults(results);
+    function update(results, type = currentPhase, force = false) { const nowMs = performance.now(); if (!force && type === lastUpdateType && nowMs - lastUpdateAt < 90) return; lastUpdateAt = nowMs; lastUpdateType = type;
+      const { ping, download, upload } = readResults(results, type);
 
-      if (Number.isFinite(ping) && ping > 0) $('ping').textContent = Math.round(ping);
+      if (Number.isFinite(ping) && ping > 0) setText(pingEl, String(Math.round(ping)));
       // O resultado do teste é o maior valor que a conexão bateu
       // durante a medição, não a média final.
       if (Number.isFinite(download) && download > peakDownload) peakDownload = download;
       if (Number.isFinite(upload) && upload > peakUpload) peakUpload = upload;
       const downloadText = formatMbps(peakDownload || download);
       const uploadText = formatMbps(peakUpload || upload);
-      if (downloadText) $('download').textContent = downloadText;
-      if (uploadText) $('upload').textContent = uploadText;
+      if (downloadText) setText(downloadEl, downloadText);
+      if (uploadText) setText(uploadEl, uploadText);
 
       if (type === 'latency') {
         currentPhase = 'latency';
-        phase.textContent = 'Ping';
-        current.textContent = Number.isFinite(ping) && ping > 0 ? Math.round(ping) : '…';
-        currentUnit.textContent = 'ms';
+        setText(phase, 'Ping');
+        setText(current, Number.isFinite(ping) && ping > 0 ? String(Math.round(ping)) : '…'); gaugeLastNumberText = '';
+        setText(currentUnit, 'ms');
         setGauge(0);
         setActiveCard('ping');
-        status.textContent = '1 de 3 — medindo o ping…';
+        setText(status, '1 de 3 — medindo o ping…');
       } else if (type === 'upload') {
         currentPhase = 'upload';
-        phase.textContent = 'Upload'; startGaugeSweep('upload');
+        setText(phase, 'Upload'); startGaugeSweep('upload');
         if (!uploadText) current.textContent = '…';
-        currentUnit.textContent = 'Mbps';
+        setText(currentUnit, 'Mbps');
         setGauge((peakUpload || upload) / 1e6);
         setActiveCard('upload');
-        status.textContent = '3 de 3 — medindo o upload…';
+        setText(status, '3 de 3 — medindo o upload…');
       } else if (type === 'download') {
         currentPhase = 'download';
-        phase.textContent = 'Download'; startGaugeSweep('download');
+        setText(phase, 'Download'); startGaugeSweep('download');
         if (!downloadText) current.textContent = '…';
-        currentUnit.textContent = 'Mbps';
+        setText(currentUnit, 'Mbps');
         setGauge((peakDownload || download) / 1e6);
         setActiveCard('download');
-        status.textContent = '2 de 3 — medindo o download…';
+        setText(status, '2 de 3 — medindo o download…');
       }
     }
 
 
     function finish(results) {
       clearInterval(pollTimer);
-      update(results, 'download');
+      update(results, 'download', true);
       const { ping, download: finalDownload, upload: finalUpload } = readResults(results);
-      const download = peakDownload || finalDownload;
-      const upload = peakUpload || finalUpload;
+      const download = Math.max(peakDownload, finalDownload || 0) || finalDownload;
+      const upload = Math.max(peakUpload, finalUpload || 0) || finalUpload;
       $('download').textContent = formatMbps(download) || '—';
       $('upload').textContent = formatMbps(upload) || '—';
       phase.textContent = 'Resultado'; cancelGaugeSweep();
@@ -590,10 +590,10 @@
       $('download').textContent = '—';
       $('upload').textContent = '—';
       current.textContent = '…';
-      currentUnit.textContent = 'Mbps';
-      phase.textContent = 'Ping';
+      setText(currentUnit, 'Mbps');
+      setText(phase, 'Ping');
       status.classList.remove('error');
-      status.textContent = '1 de 3 — medindo o ping…';
+      setText(status, '1 de 3 — medindo o ping…');
       startButton.disabled = true;
       startButton.textContent = 'Testando…';
       setGauge(0);
@@ -620,7 +620,7 @@
 
         pollTimer = setInterval(() => {
           if (engine && engine.isRunning) update(engine.results, currentPhase);
-        }, 350);
+        }, 200);
 
         engine.play();
       } catch (error) {
