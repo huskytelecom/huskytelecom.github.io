@@ -140,7 +140,7 @@
       stroke-width: 13;
       stroke-dasharray: 879.65;
       stroke-dashoffset: 879.65;
-      transition: stroke-dashoffset .45s ease;
+      will-change: stroke-dashoffset;
     }
 
     .gauge-center {
@@ -418,7 +418,7 @@
     let pollTimer = null;
     let currentPhase = 'idle';
     let peakDownload = 0;
-    let peakUpload = 0;
+    let peakUpload = 0;  /* Animação do velocímetro: ponteiro e número interpolados quadro a quadro.    O número só caminha até o valor real medido; o ponteiro sobe rápido    perto do fim da escala no início de cada fase e assenta suave no real. */ let gaugeDisplayMbps = 0; let gaugeTargetMbps = 0; let gaugeProgress = 0; let gaugeTargetProgress = 0; let gaugeFrame = 0; let gaugeLastTime = 0; let gaugeShowNumber = false; let gaugeSweepPhase = ''; let gaugeSweepStart = 0; let gaugeSweepFrom = 0; const gaugeReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;  function startGaugeSweep(name) {   if (gaugeSweepPhase === name) return;   gaugeSweepPhase = name;   gaugeShowNumber = true;   gaugeDisplayMbps = 0;   if (gaugeReducedMotion) { gaugeSweepStart = 0; return; }   gaugeSweepFrom = gaugeProgress;   gaugeSweepStart = performance.now();   startGaugeAnimation(); }  function cancelGaugeSweep() {   gaugeSweepStart = 0;   startGaugeAnimation(); }  function resetGaugeAnimation() {   gaugeDisplayMbps = 0;   gaugeShowNumber = false;   gaugeSweepPhase = '';   gaugeSweepStart = 0; }  function startGaugeAnimation() {   if (!gaugeFrame) {     gaugeLastTime = performance.now();     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }  function stepGaugeAnimation(now) {   gaugeFrame = 0;   const dt = Math.min(64, Math.max(1, now - gaugeLastTime));   gaugeLastTime = now;   const numberAlpha = gaugeReducedMotion ? 1 : 1 - Math.exp(-dt / 130);   gaugeDisplayMbps += (gaugeTargetMbps - gaugeDisplayMbps) * numberAlpha;   if (Math.abs(gaugeTargetMbps - gaugeDisplayMbps) < 0.05) gaugeDisplayMbps = gaugeTargetMbps;   if (gaugeShowNumber && gaugeTargetMbps > 0) {     const text = formatMbps(gaugeDisplayMbps * 1000000);     if (text && current.textContent !== text) current.textContent = text;   }   if (gaugeSweepStart && now - gaugeSweepStart < 620) {     const t = (now - gaugeSweepStart) / 620;     const eased = 1 - Math.pow(1 - t, 3);     gaugeProgress = gaugeSweepFrom + (0.96 - gaugeSweepFrom) * eased;   } else {     gaugeSweepStart = 0;     const tau = gaugeProgress > gaugeTargetProgress ? 300 : 150;     const alpha = gaugeReducedMotion ? 1 : 1 - Math.exp(-dt / tau);     gaugeProgress += (gaugeTargetProgress - gaugeProgress) * alpha;     if (Math.abs(gaugeTargetProgress - gaugeProgress) < 0.0005) gaugeProgress = gaugeTargetProgress;   }   gaugeValue.style.strokeDashoffset = String(circumference * (1 - gaugeProgress));   if (gaugeSweepStart || gaugeProgress !== gaugeTargetProgress || gaugeDisplayMbps !== gaugeTargetMbps) {     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }
 
     // Ordem igual à do Speedtest: primeiro o ping inteiro, depois todo o
     // download e só no fim todo o upload. Nada de intercalar as fases.
@@ -446,8 +446,8 @@
     function setGauge(mbps) {
       const safe = Number.isFinite(mbps) && mbps > 0 ? mbps : 0;
       // Escala logarítmica: o ponteiro anda bem tanto em plano baixo quanto em gigabit.
-      const progress = Math.min(1, Math.log10(safe + 1) / 3);
-      gaugeValue.style.strokeDashoffset = String(circumference * (1 - progress));
+      gaugeTargetMbps = safe; gaugeTargetProgress = Math.min(1, Math.log10(safe + 1) / 3); gaugeShowNumber = currentPhase === 'download' || currentPhase === 'upload'; startGaugeAnimation();
+      /* O desenho é feito quadro a quadro em stepGaugeAnimation. */
     }
 
     function setActiveCard(name) {
@@ -469,7 +469,7 @@
       const { ping, download, upload } = readResults(results);
 
       if (Number.isFinite(ping) && ping > 0) $('ping').textContent = Math.round(ping);
-      // O resultado do teste é o PICO: o maior valor que a conexão bateu
+      // O resultado do teste é o maior valor que a conexão bateu
       // durante a medição, não a média final.
       if (Number.isFinite(download) && download > peakDownload) peakDownload = download;
       if (Number.isFinite(upload) && upload > peakUpload) peakUpload = upload;
@@ -488,16 +488,16 @@
         status.textContent = '1 de 3 — medindo o ping…';
       } else if (type === 'upload') {
         currentPhase = 'upload';
-        phase.textContent = 'Upload';
-        current.textContent = uploadText || '…';
+        phase.textContent = 'Upload'; startGaugeSweep('upload');
+        if (!uploadText) current.textContent = '…';
         currentUnit.textContent = 'Mbps';
         setGauge((peakUpload || upload) / 1e6);
         setActiveCard('upload');
         status.textContent = '3 de 3 — medindo o upload…';
       } else if (type === 'download') {
         currentPhase = 'download';
-        phase.textContent = 'Download';
-        current.textContent = downloadText || '…';
+        phase.textContent = 'Download'; startGaugeSweep('download');
+        if (!downloadText) current.textContent = '…';
         currentUnit.textContent = 'Mbps';
         setGauge((peakDownload || download) / 1e6);
         setActiveCard('download');
@@ -514,14 +514,14 @@
       const upload = peakUpload || finalUpload;
       $('download').textContent = formatMbps(download) || '—';
       $('upload').textContent = formatMbps(upload) || '—';
-      phase.textContent = 'Resultado (pico)';
-      current.textContent = formatMbps(download) || '—';
+      phase.textContent = 'Resultado'; cancelGaugeSweep();
+      if (!download) current.textContent = '—';
       currentUnit.textContent = 'Mbps download';
       setGauge(download / 1e6);
       setActiveCard(null);
       status.classList.remove('error');
       status.textContent = Number.isFinite(ping) && download && upload
-        ? 'Teste concluído. Resultado pelo pico da conexão.'
+        ? 'Teste concluído.'
         : 'Teste concluído, mas algum resultado não foi medido.';
       saveHistory(ping, download, upload);
       startButton.disabled = false;
@@ -530,7 +530,7 @@
 
     function fail(message) {
       clearInterval(pollTimer);
-      phase.textContent = 'Erro';
+      phase.textContent = 'Erro'; cancelGaugeSweep();
       status.classList.add('error');
       status.textContent = message || 'Não deu para concluir o teste. Confira a conexão e tente de novo.';
       startButton.disabled = false;
@@ -597,7 +597,7 @@
       startButton.disabled = true;
       startButton.textContent = 'Testando…';
       setGauge(0);
-      peakDownload = 0;
+      peakDownload = 0; resetGaugeAnimation();
       peakUpload = 0;
       currentPhase = 'latency';
 
