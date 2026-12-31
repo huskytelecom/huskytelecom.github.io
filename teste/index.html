@@ -45,8 +45,8 @@
       min-height: 100svh;
       color: var(--text);
       background:
-        radial-gradient(circle at 50% -10%, rgba(49, 215, 255, .28), transparent 42rem),
-        radial-gradient(circle at 100% 100%, rgba(22, 139, 255, .18), transparent 30rem),
+        
+        
         linear-gradient(160deg, var(--bg-2), var(--bg) 58%);
     }
 
@@ -111,10 +111,10 @@
     .info-weather { display:flex; align-items:center; gap:12px; min-width:0; }
     .info-weather-icon { font-size:1.9rem; line-height:1; }
     .info-temp { font-size:1.3rem; font-weight:950; line-height:1; }
-    .gauge-wrap {
+    #gaugeCanvas { width: 100%; height: 100%; display: block; } .gauge-wrap {
       position: relative;
       width: min(64vw, 275px);
-      aspect-ratio: 1; background: radial-gradient(circle, rgba(49, 215, 255, .15), transparent 68%); border-radius: 50%;
+      aspect-ratio: 1; 
       margin: clamp(14px, 3vh, 28px) auto 4px;
     }
 
@@ -163,7 +163,7 @@
       text-transform: uppercase;
     }
 
-    .current {
+    .current-spacer { height: 96px; } .current-unused {
       margin-top: 4px;
       font-size: clamp(3.6rem, 18vw, 5.6rem);
       font-weight: 900;
@@ -346,20 +346,10 @@
     </section>
 
     <section class="gauge-wrap" aria-label="Velocidade atual">
-      <svg class="gauge" viewBox="0 0 300 300" aria-hidden="true">
-        <defs>
-          <linearGradient id="gaugeGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#168bff"/>
-            <stop offset="55%" stop-color="#31d7ff"/>
-            <stop offset="100%" stop-color="#35e0a1"/>
-          </linearGradient>
-        </defs>
-        <circle class="gauge-track" cx="150" cy="150" r="140"></circle>
-        <circle id="gaugeValue" class="gauge-value" cx="150" cy="150" r="140"></circle>
-      </svg>
+      <canvas id="gaugeCanvas" width="300" height="300" aria-hidden="true"></canvas>
       <div class="gauge-center">
         <div id="phase" class="phase">Pronto</div>
-        <div id="current" class="current">0</div>
+        <div class="current-spacer" aria-hidden="true"></div>
         <div id="currentUnit" class="unit">Mbps</div>
       </div>
     </section>
@@ -409,16 +399,16 @@
     const startButton = $('start');
     const status = $('status');
     const phase = $('phase');
-    const current = $('current');
+    const gaugeCanvas = $('gaugeCanvas'); const gaugeCtx = gaugeCanvas.getContext('2d'); let gaugeCenterText = '0'; let gaugeDrawnKey = ''; let gaugeLastDrawAt = 0; function drawGauge() { const key = gaugeProgress.toFixed(3) + '|' + gaugeCenterText; if (key === gaugeDrawnKey) return; gaugeDrawnKey = key; const c = gaugeCtx; c.clearRect(0, 0, 300, 300); c.lineWidth = 13; c.lineCap = 'round'; c.strokeStyle = 'rgba(255,255,255,.11)'; c.beginPath(); c.arc(150, 150, 140, 0, 6.2832); c.stroke(); if (gaugeProgress > 0.001) { c.strokeStyle = '#31d7ff'; c.beginPath(); c.arc(150, 150, 140, -1.5708, -1.5708 + 6.2832 * Math.min(1, gaugeProgress)); c.stroke(); } c.fillStyle = '#f4fbff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '900 ' + (gaugeCenterText.length > 3 ? 70 : 88) + 'px system-ui, sans-serif'; c.fillText(gaugeCenterText, 150, 154); }
     const currentUnit = $('currentUnit');
-    const gaugeValue = $('gaugeValue');
+    
     const circumference = 879.65; const pingEl = $('ping'); const downloadEl = $('download'); const uploadEl = $('upload'); const cards = { ping: $('pingCard'), download: $('downloadCard'), upload: $('uploadCard') }; let activeCardName = ''; let lastUpdateAt = 0; let lastUpdateType = ''; function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 
     let engine = null;
     let pollTimer = null;
     let currentPhase = 'idle';
     let peakDownload = 0;
-    let peakUpload = 0;  /* Animação do velocímetro: ponteiro e número interpolados quadro a quadro.    O número só caminha até o valor real medido; o ponteiro sobe rápido    perto do fim da escala no início de cada fase e assenta suave no real. */ let gaugeDisplayMbps = 0; let gaugeTargetMbps = 0; let gaugeProgress = 0; let gaugeTargetProgress = 0; let gaugeFrame = 0; let gaugeLastTime = 0; let gaugeShowNumber = false; let gaugeSweepPhase = ''; let gaugeSweepStart = 0; let gaugeSweepFrom = 0; let gaugeNumberVelocity = 0; let gaugeProgressVelocity = 0; let gaugeLastOffset = -1; let gaugeLastNumberText = ''; const gaugeReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;  function startGaugeSweep(name) {   if (gaugeSweepPhase === name) return;   gaugeSweepPhase = name;   gaugeShowNumber = true;   gaugeDisplayMbps = 0;   if (gaugeReducedMotion) { gaugeSweepStart = 0; return; }   gaugeSweepFrom = gaugeProgress;   gaugeSweepStart = performance.now();   startGaugeAnimation(); }  function cancelGaugeSweep() {   gaugeSweepStart = 0;   startGaugeAnimation(); }  function resetGaugeAnimation() {   gaugeDisplayMbps = 0;   gaugeShowNumber = false;   gaugeSweepPhase = '';   gaugeSweepStart = 0; }  function startGaugeAnimation() {   if (!gaugeFrame) {     gaugeLastTime = performance.now();     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }  function stepGaugeAnimation(now) {   gaugeFrame = 0;   const dt = Math.min(50, Math.max(1, now - gaugeLastTime)); const step = dt / 1000;   gaugeLastTime = now;   if (gaugeReducedMotion) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } else { const omega = 12; gaugeNumberVelocity += (omega * omega * (gaugeTargetMbps - gaugeDisplayMbps) - 2 * omega * gaugeNumberVelocity) * step; const maxRate = 45 + Math.max(gaugeTargetMbps, gaugeDisplayMbps) * 0.6; if (gaugeNumberVelocity > maxRate) gaugeNumberVelocity = maxRate; else if (gaugeNumberVelocity < -maxRate) gaugeNumberVelocity = -maxRate; gaugeDisplayMbps += gaugeNumberVelocity * step; if ((gaugeNumberVelocity > 0 && gaugeDisplayMbps > gaugeTargetMbps) || (gaugeNumberVelocity < 0 && gaugeDisplayMbps < gaugeTargetMbps)) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } if (Math.abs(gaugeTargetMbps - gaugeDisplayMbps) < 0.05) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } }   if (gaugeShowNumber && gaugeTargetMbps > 0) {     const text = formatMbps(gaugeDisplayMbps * 1000000); if (text && text !== gaugeLastNumberText) { gaugeLastNumberText = text; current.textContent = text; }   }   if (gaugeSweepStart && now - gaugeSweepStart < 620) {     const t = (now - gaugeSweepStart) / 620;     const eased = 1 - Math.pow(1 - t, 3);     gaugeProgress = gaugeSweepFrom + (0.96 - gaugeSweepFrom) * eased;   } else {     gaugeSweepStart = 0;     if (gaugeReducedMotion) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } else { const omega = gaugeProgress > gaugeTargetProgress ? 6 : 10; gaugeProgressVelocity += (omega * omega * (gaugeTargetProgress - gaugeProgress) - 2 * omega * gaugeProgressVelocity) * step; gaugeProgress += gaugeProgressVelocity * step; if ((gaugeProgressVelocity > 0 && gaugeProgress > gaugeTargetProgress) || (gaugeProgressVelocity < 0 && gaugeProgress < gaugeTargetProgress)) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } if (Math.abs(gaugeTargetProgress - gaugeProgress) < 0.0005) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } }   }   const offset = Math.round(circumference * (1 - gaugeProgress) * 10) / 10; if (offset !== gaugeLastOffset) { gaugeLastOffset = offset; gaugeValue.style.strokeDashoffset = String(offset); }   if (gaugeSweepStart || gaugeProgress !== gaugeTargetProgress || gaugeDisplayMbps !== gaugeTargetMbps) {     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }
+    let peakUpload = 0;  /* Animação do velocímetro: ponteiro e número interpolados quadro a quadro.    O número só caminha até o valor real medido; o ponteiro sobe rápido    perto do fim da escala no início de cada fase e assenta suave no real. */ let gaugeDisplayMbps = 0; let gaugeTargetMbps = 0; let gaugeProgress = 0; let gaugeTargetProgress = 0; let gaugeFrame = 0; let gaugeLastTime = 0; let gaugeShowNumber = false; let gaugeSweepPhase = ''; let gaugeSweepStart = 0; let gaugeSweepFrom = 0; let gaugeNumberVelocity = 0; let gaugeProgressVelocity = 0; let gaugeFramesDrawn = 0; let gaugeLongGaps = 0; let gaugeLastNumberText = ''; const gaugeReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;  function startGaugeSweep(name) {   if (gaugeSweepPhase === name) return;   gaugeSweepPhase = name;   gaugeShowNumber = true;   gaugeDisplayMbps = 0;   if (gaugeReducedMotion) { gaugeSweepStart = 0; return; }   gaugeSweepFrom = gaugeProgress;   gaugeSweepStart = performance.now();   startGaugeAnimation(); }  function cancelGaugeSweep() {   gaugeSweepStart = 0;   startGaugeAnimation(); }  function resetGaugeAnimation() {   gaugeDisplayMbps = 0;   gaugeShowNumber = false;   gaugeSweepPhase = '';   gaugeSweepStart = 0; }  function startGaugeAnimation() {   if (!gaugeFrame) {     gaugeLastTime = performance.now();     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }  function stepGaugeAnimation(now) { gaugeFrame = 0; if (now - gaugeLastDrawAt < 33) { gaugeFrame = requestAnimationFrame(stepGaugeAnimation); return; } if (gaugeLastDrawAt && now - gaugeLastDrawAt > 66) gaugeLongGaps++; gaugeLastDrawAt = now; gaugeFramesDrawn++;   const dt = Math.min(50, Math.max(1, now - gaugeLastTime)); const step = dt / 1000;   gaugeLastTime = now;   if (gaugeReducedMotion) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } else { const omega = 12; gaugeNumberVelocity += (omega * omega * (gaugeTargetMbps - gaugeDisplayMbps) - 2 * omega * gaugeNumberVelocity) * step; const maxRate = Math.min(220, 30 + Math.max(gaugeTargetMbps, gaugeDisplayMbps) * 0.25); if (gaugeNumberVelocity > maxRate) gaugeNumberVelocity = maxRate; else if (gaugeNumberVelocity < -maxRate) gaugeNumberVelocity = -maxRate; gaugeDisplayMbps += gaugeNumberVelocity * step; if ((gaugeNumberVelocity > 0 && gaugeDisplayMbps > gaugeTargetMbps) || (gaugeNumberVelocity < 0 && gaugeDisplayMbps < gaugeTargetMbps)) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } if (Math.abs(gaugeTargetMbps - gaugeDisplayMbps) < 0.05) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } }   if (gaugeShowNumber && gaugeTargetMbps > 0) {     const text = formatMbps(gaugeDisplayMbps * 1000000); if (text && text !== gaugeLastNumberText) { gaugeLastNumberText = text; gaugeCenterText = text; }   }   if (gaugeSweepStart && now - gaugeSweepStart < 620) {     const t = (now - gaugeSweepStart) / 620;     const eased = 1 - Math.pow(1 - t, 3);     gaugeProgress = gaugeSweepFrom + (0.96 - gaugeSweepFrom) * eased;   } else {     gaugeSweepStart = 0;     if (gaugeReducedMotion) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } else { const omega = gaugeProgress > gaugeTargetProgress ? 6 : 10; gaugeProgressVelocity += (omega * omega * (gaugeTargetProgress - gaugeProgress) - 2 * omega * gaugeProgressVelocity) * step; gaugeProgress += gaugeProgressVelocity * step; if ((gaugeProgressVelocity > 0 && gaugeProgress > gaugeTargetProgress) || (gaugeProgressVelocity < 0 && gaugeProgress < gaugeTargetProgress)) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } if (Math.abs(gaugeTargetProgress - gaugeProgress) < 0.0005) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } }   }   drawGauge();   if (gaugeSweepStart || gaugeProgress !== gaugeTargetProgress || gaugeDisplayMbps !== gaugeTargetMbps) {     gaugeFrame = requestAnimationFrame(stepGaugeAnimation);   } }
 
     // Ordem igual à do Speedtest: primeiro o ping inteiro, depois todo o
     // download e só no fim todo o upload. Nada de intercalar as fases.
@@ -465,7 +455,7 @@
       return { ping, download, upload };
     }
 
-    function update(results, type = currentPhase, force = false) { const nowMs = performance.now(); if (!force && type === lastUpdateType && nowMs - lastUpdateAt < 90) return; lastUpdateAt = nowMs; lastUpdateType = type;
+    function update(results, type = currentPhase, force = false) { const nowMs = performance.now(); if (!force && type === lastUpdateType && nowMs - lastUpdateAt < 250) return; lastUpdateAt = nowMs; lastUpdateType = type;
       const { ping, download, upload } = readResults(results, type);
 
       if (Number.isFinite(ping) && ping > 0) setText(pingEl, String(Math.round(ping)));
@@ -481,7 +471,7 @@
       if (type === 'latency') {
         currentPhase = 'latency';
         setText(phase, 'Ping');
-        setText(current, Number.isFinite(ping) && ping > 0 ? String(Math.round(ping)) : '…'); gaugeLastNumberText = '';
+        gaugeCenterText = Number.isFinite(ping) && ping > 0 ? String(Math.round(ping)) : '…'; gaugeLastNumberText = ''; drawGauge();
         setText(currentUnit, 'ms');
         setGauge(0);
         setActiveCard('ping');
@@ -489,7 +479,7 @@
       } else if (type === 'upload') {
         currentPhase = 'upload';
         setText(phase, 'Upload'); startGaugeSweep('upload');
-        if (!uploadText) current.textContent = '…';
+        if (!uploadText) { gaugeCenterText = '…'; drawGauge(); }
         setText(currentUnit, 'Mbps');
         setGauge((peakUpload || upload) / 1e6);
         setActiveCard('upload');
@@ -497,7 +487,7 @@
       } else if (type === 'download') {
         currentPhase = 'download';
         setText(phase, 'Download'); startGaugeSweep('download');
-        if (!downloadText) current.textContent = '…';
+        if (!downloadText) { gaugeCenterText = '…'; drawGauge(); }
         setText(currentUnit, 'Mbps');
         setGauge((peakDownload || download) / 1e6);
         setActiveCard('download');
@@ -515,7 +505,7 @@
       $('download').textContent = formatMbps(download) || '—';
       $('upload').textContent = formatMbps(upload) || '—';
       phase.textContent = 'Resultado'; cancelGaugeSweep();
-      if (!download) current.textContent = '—';
+      if (!download) { gaugeCenterText = '—'; drawGauge(); }
       currentUnit.textContent = 'Mbps download';
       setGauge(download / 1e6);
       setActiveCard(null);
@@ -583,13 +573,11 @@
       if(!panel.hidden) renderHistory();
     });
     $('clearHistory').addEventListener('click',()=>{ try{localStorage.removeItem(historyKey);}catch{} renderHistory(); });
-    renderHistory();
-
-    startButton.addEventListener('click', () => {
+    drawGauge(); startButton.addEventListener('click', () => {
       $('ping').textContent = '—';
       $('download').textContent = '—';
       $('upload').textContent = '—';
-      current.textContent = '…';
+      gaugeCenterText = '…'; drawGauge();
       setText(currentUnit, 'Mbps');
       setText(phase, 'Ping');
       status.classList.remove('error');
@@ -620,7 +608,7 @@
 
         pollTimer = setInterval(() => {
           if (engine && engine.isRunning) update(engine.results, currentPhase);
-        }, 200);
+        }, 500);
 
         engine.play();
       } catch (error) {
