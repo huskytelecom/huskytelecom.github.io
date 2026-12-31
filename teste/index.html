@@ -395,7 +395,7 @@
   <script type="module">
     import SpeedTest from '../speedtest.js';
 
-    const $ = (id) => document.getElementById(id); const PAGE_VERSION = '2026-12-31-4'; fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' }).then((r) => r.text()).then((html) => { const m = html.match(/PAGE_VERSION = '([^']+)'/); if (m && m[1] !== PAGE_VERSION && sessionStorage.getItem('husky-version') !== m[1]) { sessionStorage.setItem('husky-version', m[1]); location.replace(location.pathname + '?v=' + m[1]); } }).catch(() => {});
+    const $ = (id) => document.getElementById(id); const PAGE_VERSION = '2026-12-31-5';
     const startButton = $('start');
     const status = $('status');
     const phase = $('phase');
