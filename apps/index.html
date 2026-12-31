@@ -12,7 +12,7 @@
 <meta property="og:description" content="Baixe o Lotus e o UniTV para TV Box e Android.">
 <meta property="og:url" content="https://huskytelecom.github.io/apps/">
 <meta property="og:image" content="https://huskytelecom.github.io/preview.png">
-<link rel="icon" type="image/png" href="../logo.png">
+<link rel="icon" type="image/png" href="logo.png">
 <style>
 :root{color-scheme:dark;--bg:#071827;--bg2:#0b2942;--card:rgba(255,255,255,.075);--border:rgba(255,255,255,.13);--text:#f4fbff;--muted:#a9c6d8;--cyan:#31d7ff;--green:#35e0a1;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 *{box-sizing:border-box}
@@ -49,17 +49,39 @@ h2{margin:30px 0 4px;font-size:1.45rem}
 footer{margin-top:28px;text-align:center}
 .pill{display:inline-flex;align-items:center;gap:10px;padding:12px 22px;border:1px solid rgba(49,215,255,.45);border-radius:999px;color:#dceeff;background:rgba(16,52,86,.65);text-decoration:none}
 .pill strong{color:#fff;letter-spacing:.14em}.pill svg{width:26px;height:26px}
+button.btn{width:100%;border:0;cursor:pointer;font:inherit}
+.lock-note{margin:12px auto 0!important;font-size:.88rem}
+dialog{width:min(calc(100% - 32px),420px);padding:0;border:1px solid rgba(49,215,255,.45);border-radius:26px;background:#0b2942;color:var(--text);box-shadow:0 24px 80px rgba(0,0,0,.55)}
+dialog::backdrop{background:rgba(2,12,22,.78);backdrop-filter:blur(4px)}
+.lock-box{padding:26px 22px 22px;text-align:center}
+.lock-box img{width:76px;height:76px;object-fit:contain}
+.lock-box h3{margin:10px 0 6px;font-size:1.45rem}
+.lock-box p{margin:0 0 18px;color:var(--muted);line-height:1.45}
+.lock-box label{display:block;margin-bottom:8px;text-align:left;font-weight:850}
+.lock-box input{width:100%;padding:16px;border:1px solid rgba(49,215,255,.55);border-radius:16px;background:#071827;color:#fff;font:inherit;font-size:1.25rem;text-align:center;letter-spacing:.28em;outline:none}
+.lock-box input:focus{border-color:var(--cyan);box-shadow:0 0 0 4px rgba(49,215,255,.18)}
+.lock-error{min-height:22px;margin:10px 0 4px!important;color:#ff9aaa!important;font-weight:800}
+.lock-actions{display:grid;grid-template-columns:1fr 1.35fr;gap:10px;margin-top:8px}
+.lock-actions .btn{padding:15px 10px}
 </style>
 </head>
 <body>
 <main>
 <header>
-<div class="logo"><img src="../logo.png" alt="Husky branco de perfil, marca da Husky Telecom"></div>
+<div class="logo"><img src="logo.png" alt="Husky branco de perfil, marca da Husky Telecom"></div>
 <div><h1>HUSKY <span>TELECOM</span></h1><p class="subtitle">Apps TVbox / Android</p></div>
 </header>
 
 <h2>Apps TVbox / Android</h2>
 <p class="lead">Apps que a Husky Telecom usa no dia a dia. Toque no botão, baixe e instale.</p>
+
+<section class="card">
+<img class="icon" src="logo.png" alt="Ícone do app Husky">
+<h3>App Husky</h3>
+<p>App oficial da Husky Telecom para Android. Baixe e instale no celular.</p>
+<button class="btn" id="baixar-husky" type="button">Baixar app Husky</button>
+<p class="lock-note">Download protegido por senha.</p>
+</section>
 
 <section class="card">
 <img class="icon" src="lotus.png" alt="Ícone do Lotus">
@@ -79,7 +101,7 @@ footer{margin-top:28px;text-align:center}
 </section>
 
 <section class="card">
-<img class="icon" src="../logo.png" alt="Husky da Husky Telecom">
+<img class="icon" src="logo.png" alt="Husky da Husky Telecom">
 <h3>Quero TV ou internet?</h3>
 <p>Provedor local só do bairro Cidade Jardim Marília, em Luziânia/GO.</p>
 <div class="offer">
@@ -100,5 +122,74 @@ footer{margin-top:28px;text-align:center}
 <footer>
 </footer>
 </main>
+
+<dialog id="senha-husky" aria-labelledby="senha-titulo">
+<form class="lock-box" id="senha-form" method="dialog">
+<img src="logo.png" alt="">
+<h3 id="senha-titulo">Senha para baixar</h3>
+<p>Digite a senha do app Husky para liberar o download.</p>
+<label for="senha">Senha</label>
+<input id="senha" name="senha" type="password" inputmode="numeric" autocomplete="current-password" maxlength="32" required>
+<p class="lock-error" id="senha-erro" role="alert" aria-live="polite"></p>
+<div class="lock-actions">
+<button class="btn secondary" id="senha-cancelar" type="button">Cancelar</button>
+<button class="btn" id="senha-confirmar" type="submit">Baixar</button>
+</div>
+</form>
+</dialog>
+
+<script>
+(() => {
+  const downloadUrl = 'https://github.com/huskytelecom/huskytelecom.github.io/releases/download/apps/HuskyApp-4.1.1.apk';
+  const expectedHash = '7ac25d5d84cae3dcc037c52a93dfe320fe83b2a6abe787451b4fc15aeba2c9e7';
+  const openButton = document.getElementById('baixar-husky');
+  const dialog = document.getElementById('senha-husky');
+  const form = document.getElementById('senha-form');
+  const input = document.getElementById('senha');
+  const error = document.getElementById('senha-erro');
+  const cancel = document.getElementById('senha-cancelar');
+  const confirm = document.getElementById('senha-confirmar');
+
+  async function sha256(text) {
+    const bytes = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  openButton.addEventListener('click', () => {
+    input.value = '';
+    error.textContent = '';
+    dialog.showModal();
+    requestAnimationFrame(() => input.focus());
+  });
+
+  cancel.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    confirm.disabled = true;
+    confirm.textContent = 'Conferindo...';
+    error.textContent = '';
+    try {
+      const hash = await sha256(input.value.trim());
+      if (hash !== expectedHash) {
+        error.textContent = 'Senha incorreta. Tente de novo.';
+        input.select();
+        return;
+      }
+      dialog.close();
+      window.location.href = downloadUrl;
+    } catch (_) {
+      error.textContent = 'Não consegui conferir a senha neste navegador.';
+    } finally {
+      confirm.disabled = false;
+      confirm.textContent = 'Baixar';
+    }
+  });
+})();
+</script>
 </body>
 </html>
