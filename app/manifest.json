@@ -1,7 +1,7 @@
 {
-  "versionCode": 55,
-  "versionName": "5.0.5",
-  "apkUrl": "https://muse.ai/files/1529436480252663/5609790475913102/12o6lfn7sam2ntjqbjb4pcdd/HuskyApp-5.0.5.apk",
-  "sha256": "2e15fc8a1479354a24ee5a0ee4aaac9dfd4385bd4c568b67034deada25efa168",
-  "notes": "Dashboard profissional sem cortes: ações rápidas 2x2, menu inferior inteiro e cards de cliente em duas linhas."
+  "versionCode": 57,
+  "versionName": "5.0.7",
+  "apkUrl": "https://muse.ai/files/1529436480252663/1927257508632490/i1jyzyidpo0e0lzl61k27ngv/HuskyApp-5.0.7.apk",
+  "sha256": "4d5c74ccc9aef74a982938263726fb68729145f7a913b53d319dd54474cb3003",
+  "notes": "Dashboard no layout aprovado, icones vetoriais consistentes e interface polida em todas as telas."
 }
