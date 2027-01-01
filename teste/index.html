@@ -182,23 +182,44 @@ const params = new URLSearchParams(location.search);
    limite do endpoint grande ou do stream no Worker, não falta de rede.
    Estratégia nova: XHR com onprogress (o jeito do LibreSpeed), só 2
    conexões e vários servidores reserva testados um a um.
-   Se um servidor zerar, troca sozinho. */
+   Se um servidor zerar, troca sozinho.
+   Correção 2027-01-01 (medição baixa em link rápido: 302 Mbps/ping 49
+   numa rede que entrega 844 Mbps/ping 5 pro servidor local): 2 conexões
+   contra um servidor a ~49 ms não saturam link gigabit (cada conexão
+   fica limitada pela janela TCP dividida pelo RTT) e o reinício a cada
+   8 MB jogava fora a rampa toda hora. Agora o download usa 6 conexões
+   fetch com stream na thread principal (descarta os pedaços, não guarda
+   na memória; o bloqueio antigo era fetch stream dentro de Worker) e
+   cai pro XHR se o stream zerar. Download/upload usam o host que
+   venceu o ping, em vez de sempre o primeiro da lista. */
 const CF = 'https://speed.cloudflare.com';
+let lastPingHost = null; // host Cloudflare mais rápido no ping
+let lastPingColo = null; // cidade do servidor que respondeu (diagnóstico)
 /* Ping: três portas da mesma rede Cloudflare. O navegador testa as três
    e fica na que responder mais rápido da casa do cliente (anycast pode
    cair em cidade diferente conforme o host/rota). h3 pode negociar
    HTTP/3; t0 é outra porta oficial de medição. */
 const PING_ENDPOINTS = [CF, 'https://h3.speed.cloudflare.com', 'https://t0.speed.cloudflare.com'];
 const DOWN_ENDPOINTS = [
-  { name: 'Cloudflare', url: () => CF + '/__down?bytes=100000000&r=' + Math.random() },
-  { name: 'Cloudflare t0', url: () => 'https://t0.speed.cloudflare.com/__down?bytes=100000000&r=' + Math.random() },
+  { name: 'Cloudflare', host: CF, url: () => CF + '/__down?bytes=250000000&r=' + Math.random() },
+  { name: 'Cloudflare t0', host: 'https://t0.speed.cloudflare.com', url: () => 'https://t0.speed.cloudflare.com/__down?bytes=250000000&r=' + Math.random() },
+  { name: 'Cloudflare h3', host: 'https://h3.speed.cloudflare.com', url: () => 'https://h3.speed.cloudflare.com/__down?bytes=250000000&r=' + Math.random() },
   { name: 'Atlanta (reserva)', url: () => 'https://atl.speedtest.clouvider.net/backend/garbage.php?ckSize=100&cors=true&r=' + Math.random() },
   { name: 'Nova York (reserva)', url: () => 'https://nyc.speedtest.clouvider.net/backend/garbage.php?ckSize=100&cors=true&r=' + Math.random() }
 ];
 const UP_ENDPOINTS = [
-  { name: 'Cloudflare', url: () => CF + '/__up?r=' + Math.random() },
+  { name: 'Cloudflare', host: CF, url: () => CF + '/__up?r=' + Math.random() },
+  { name: 'Cloudflare t0', host: 'https://t0.speed.cloudflare.com', url: () => 'https://t0.speed.cloudflare.com/__up?r=' + Math.random() },
+  { name: 'Cloudflare h3', host: 'https://h3.speed.cloudflare.com', url: () => 'https://h3.speed.cloudflare.com/__up?r=' + Math.random() },
   { name: 'Atlanta (reserva)', url: () => 'https://atl.speedtest.clouvider.net/backend/empty.php?cors=true&r=' + Math.random() }
 ];
+/* O host que venceu o ping vai primeiro no download/upload: anycast
+   pode cair em cidade diferente por host, e medir no host lento
+   derrubava o resultado mesmo com a rede boa. */
+function orderedEndpoints(list) {
+  if (!lastPingHost) return list.slice();
+  return list.slice().sort((a, b) => (b.host === lastPingHost) - (a.host === lastPingHost));
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const median = a => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
@@ -241,7 +262,9 @@ function makeMeter(durationMs, onLive) {
     get elapsed() { return performance.now() - t0; },
     shouldStop() {
       const e = performance.now() - t0;
-      return e >= durationMs || (e >= 5000 && total >= 250e6);
+      // Link rápido já saturou em ~4,5 s: para cedo pra não gastar
+      // dados à toa (a melhor janela de 1 s já foi capturada).
+      return e >= durationMs || (e >= 4500 && total >= 120e6);
     },
     done() {
       clearInterval(timer);
@@ -260,8 +283,9 @@ function makeMeter(durationMs, onLive) {
   };
 }
 
-/* Uma conexão XHR de download: conta pelo onprogress, reinicia a cada
-   16 MB pra não acumular resposta na memória, registra status/erro. */
+/* Uma conexão XHR de download (reserva, se o stream falhar): conta
+   pelo onprogress, reinicia a cada 25 MB pra não acumular resposta na
+   memória sem jogar a rampa fora toda hora, registra status/erro. */
 function xhrDownload(ep, meter, state) {
   return new Promise(resolve => {
     let xhr = null, loaded = 0, settled = false;
@@ -275,7 +299,7 @@ function xhrDownload(ep, meter, state) {
       xhr.onprogress = e => {
         const d = e.loaded - loaded; loaded = e.loaded;
         if (d > 0) { meter.add(d); state.bytes += d; state.lastByte = performance.now(); }
-        if (loaded >= 8e6 && !meter.shouldStop() && !state.dead) { xhr.abort(); open(); }
+        if (loaded >= 25e6 && !meter.shouldStop() && !state.dead) { xhr.abort(); open(); }
         else if (meter.shouldStop()) state.abort();
       };
       xhr.onload = () => {
@@ -292,27 +316,94 @@ function xhrDownload(ep, meter, state) {
   });
 }
 
+/* Uma conexão fetch com stream: lê os pedaços, conta e descarta —
+   não acumula na memória, então a conexão fica aberta a fase inteira
+   e a rampa TCP não reinicia. Thread principal (o bloqueio antigo
+   era stream dentro de Worker). */
+function fetchDownload(ep, meter, state) {
+  return new Promise(resolve => {
+    let ctrl = null, settled = false;
+    const finish = () => { if (!settled) { settled = true; resolve(); } };
+    state.abort = () => { try { ctrl && ctrl.abort(); } catch (e) {} finish(); };
+    (async function open() {
+      if (state.dead || meter.shouldStop()) return finish();
+      try {
+        ctrl = new AbortController();
+        const res = await fetch(ep.url(), { cache: 'no-store', signal: ctrl.signal });
+        state.status = res.status;
+        if (!res.ok || !res.body || !res.body.getReader) {
+          state.error = 'HTTP ' + res.status; return finish();
+        }
+        const reader = res.body.getReader();
+        // Junta os pedaços e entrega pro medidor no máximo a cada
+        // 40 ms (ou 2 MB): em link gigabit chegam milhares de pedaços
+        // por segundo e chamar o medidor em cada um roubava CPU da
+        // animação, principalmente em celular fraco.
+        let pending = 0, lastFlush = performance.now();
+        const flush = () => { if (pending) { meter.add(pending); pending = 0; } lastFlush = performance.now(); };
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            pending += value.byteLength;
+            state.bytes += value.byteLength;
+            state.lastByte = performance.now();
+            if (pending >= 2e6 || performance.now() - lastFlush >= 40) flush();
+          }
+          if (state.dead || meter.shouldStop()) {
+            flush();
+            try { await reader.cancel(); } catch (e) {}
+            return finish();
+          }
+        }
+        flush();
+        open(); // resposta acabou antes da fase: pede outra
+      } catch (e) {
+        if (state.dead || meter.shouldStop()) return finish();
+        state.error = 'erro de rede/CORS'; finish();
+      }
+    })();
+  });
+}
+
+const fetchStreamOk = () => {
+  try { return typeof fetch === 'function' && typeof ReadableStream !== 'undefined' && !!ReadableStream.prototype.getReader; }
+  catch (e) { return false; }
+};
+
+/* Uma tentativa de fase num servidor: N conexões do mesmo tipo,
+   vigia de servidor morto e resultado do medidor. */
+async function runAttempt(ep, kind, conns, durationMs, stallMs, live) {
+  const meter = makeMeter(durationMs, live);
+  const states = Array.from({ length: conns }, () => ({ bytes: 0, status: 0, error: '', lastByte: 0 }));
+  meter.start();
+  const t0 = performance.now();
+  const open = kind === 'fetch' ? fetchDownload : xhrDownload;
+  const running = states.map(st => open(ep, meter, st));
+  // vigia: 2,5 s sem nenhum byte = servidor morto, troca pro reserva
+  while (!meter.shouldStop() && performance.now() - t0 < durationMs + 1000) {
+    await sleep(200);
+    if (meter.total === 0 && performance.now() - t0 > (stallMs || 2500)) break;
+    if (states.every(st => st.error)) break;
+  }
+  states.forEach(st => { st.dead = true; st.abort && st.abort(); });
+  await Promise.race([Promise.all(running), sleep(500)]);
+  return { mbps: meter.done(), total: meter.total };
+}
+
 async function downloadPhase(onLive, endpoints, durationMs, stallMs) {
   let shownBest = 0;
   const live = v => { if (v > shownBest) { shownBest = v; onLive(v); } };
-  for (const ep of (endpoints || DOWN_ENDPOINTS)) {
-    const meter = makeMeter(durationMs || 8000, live);
-    const states = [{ bytes: 0, status: 0, error: '', lastByte: 0 }, { bytes: 0, status: 0, error: '', lastByte: 0 }];
-    meter.start();
-    const t0 = performance.now();
-    const conns = states.map(st => xhrDownload(ep, meter, st));
-    // vigia: 2,5 s sem nenhum byte = servidor morto, troca pro reserva
-    while (!meter.shouldStop() && performance.now() - t0 < 9000) {
-      await sleep(200);
-      if (meter.total === 0 && performance.now() - t0 > (stallMs || 2500)) break;
-      if (states.every(st => st.error)) break;
+  const dur = durationMs || 7000;
+  for (const ep of orderedEndpoints(endpoints || DOWN_ENDPOINTS)) {
+    // 6 conexões em stream saturam link gigabit mesmo com o servidor
+    // a ~50 ms; se o stream zerar (navegador bloqueando), XHR reserva.
+    if (fetchStreamOk()) {
+      const r = await runAttempt(ep, 'fetch', 6, dur, stallMs || 1800, live);
+      if (r.mbps > 0 && r.total >= 500000) return Math.max(r.mbps, shownBest);
     }
-    states.forEach(st => { st.dead = true; st.abort && st.abort(); });
-    await Promise.race([Promise.all(conns), sleep(500)]);
-    const mbps = Math.max(meter.done(), shownBest);
-    const err = states.map(st => st.error).filter(Boolean)[0] || '';
-    const status = states.map(st => st.status).filter(Boolean)[0] || 0;
-    if (mbps > 0 && meter.total >= 500000) return mbps;
+    const r = await runAttempt(ep, 'xhr', 4, dur, stallMs, live);
+    if (r.mbps > 0 && r.total >= 500000) return Math.max(r.mbps, shownBest);
   }
   return shownBest;
 }
@@ -341,12 +432,14 @@ function xhrUpload(ep, meter, state, payload) {
 }
 
 async function uploadPhase(onLive, endpoints, durationMs, stallMs) {
-  const payload = new Blob([new Uint8Array(8e6)], { type: 'application/octet-stream' });
+  // Pacote de 25 MB compartilhado por 4 conexões: menos reinícios
+  // esperando resposta do servidor, que derrubavam o upload.
+  const payload = new Blob([new Uint8Array(25e6)], { type: 'application/octet-stream' });
   let shownBest = 0;
   const live = v => { if (v > shownBest) { shownBest = v; onLive(v); } };
-  for (const ep of (endpoints || UP_ENDPOINTS)) {
-    const meter = makeMeter(durationMs || 8000, live);
-    const states = [{}, {}];
+  for (const ep of orderedEndpoints(endpoints || UP_ENDPOINTS)) {
+    const meter = makeMeter(durationMs || 7000, live);
+    const states = [{}, {}, {}, {}];
     meter.start();
     const t0 = performance.now();
     const conns = states.map(st => xhrUpload(ep, meter, st, payload));
@@ -393,10 +486,12 @@ async function pingSample(host) {
     const xhr = new XMLHttpRequest();
     xhr.open('GET', url, true);
     xhr.onload = () => resolve(xhr.status < 400
-      ? { ok: true, serverTime: parseCfServerTime(xhr.getResponseHeader && xhr.getResponseHeader('server-timing')) }
+      ? { ok: true,
+          serverTime: parseCfServerTime(xhr.getResponseHeader && xhr.getResponseHeader('server-timing')),
+          colo: xhr.getResponseHeader && xhr.getResponseHeader('cf-meta-colo') }
       : { ok: false });
     xhr.onerror = () => resolve({ ok: false });
-    xhr.timeout = 5000; xhr.ontimeout = () => resolve({ ok: false });
+    xhr.timeout = 2500; xhr.ontimeout = () => resolve({ ok: false });
     try { xhr.send(); } catch (e) { resolve({ ok: false }); }
   });
   if (!res.ok) return null;
@@ -412,7 +507,7 @@ async function pingSample(host) {
       ttfb = (e.finalResponseHeadersStart || e.responseStart) - e.requestStart;
   } catch (e) { /* sem Resource Timing: vale o relógio do XHR */ }
   const ping = calcPingSample(ttfb, res.serverTime);
-  return ping == null ? null : { ping, raw: ttfb, serverTime: res.serverTime || 0 };
+  return ping == null ? null : { ping, raw: ttfb, serverTime: res.serverTime || 0, colo: res.colo || null };
 }
 
 async function pingPhase(onLive) {
@@ -429,12 +524,13 @@ async function pingPhase(onLive) {
   if (!valid.length) throw new Error('ping');
   valid.sort((a, b) => median(a.samples) - median(b.samples));
   const winner = valid[0];
+  lastPingHost = winner.host; // download/upload medem neste host
   const samples = winner.samples.slice();
   onLive(median(samples));
   // Mais amostras só no host vencedor: mediana estável sem demorar.
   for (let i = 0; i < 7; i++) {
     const s = await pingSample(winner.host);
-    if (s) { samples.push(s.ping); onLive(median(samples)); }
+    if (s) { samples.push(s.ping); if (s.colo) lastPingColo = s.colo; onLive(median(samples)); }
   }
   return median(samples);
 }
@@ -614,17 +710,30 @@ function draw() {
     const lit = Math.floor(litF);
     ctx.strokeStyle = arcGrad;
     ctx.lineCap = 'round';
-    for (let i = 0; i <= lit; i++) {
-      const aTick = i < lit ? 1 : litF - lit;
-      if (aTick <= 0.01) continue;
-      const ang = START + (i / 60) * SWEEP;
-      const major = i % 10 === 0;
+    // marcações inteiras em lote (2 traços: maiores e menores) em vez
+    // de 61 traços por quadro; só a última, fracionária, vai sozinha
+    for (const major of [false, true]) {
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = major ? 2.4 : 1.4;
+      ctx.beginPath();
+      for (let i = 0; i < lit; i++) {
+        if ((i % 10 === 0) !== major) continue;
+        const ang = START + (i / 60) * SWEEP;
+        const r1 = R + R * 0.055, r2 = R + R * (major ? 0.115 : 0.085);
+        ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+        ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
+      }
+      ctx.stroke();
+    }
+    if (litF - lit > 0.01) {
+      const ang = START + (lit / 60) * SWEEP;
+      const major = lit % 10 === 0;
       const r1 = R + R * 0.055, r2 = R + R * (major ? 0.115 : 0.085);
-      ctx.globalAlpha = aTick;
+      ctx.globalAlpha = litF - lit;
+      ctx.lineWidth = major ? 2.4 : 1.4;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
       ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
-      ctx.lineWidth = major ? 2.4 : 1.4;
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -680,6 +789,27 @@ function draw() {
      limitado ao que falta pro alvo: shown fica sempre entre o valor
      do quadro anterior e o alvo. Não desce, não passa do alvo,
      mesmo se a leitura cair (383 -> 313 segura o 383 na fase). */
+/* Um passo da agulha na fase de velocidade. Rampa POR TEMPO (igual em
+   20, 60 ou 144 Hz e com "reduzir movimento" ligado): arranca
+   acelerando igual carro, força no talo e freia macio no alvo.
+   O teto de velocidade acompanha o tamanho do resultado — com o teto
+   fixo antigo de 52 Mbps/s, um download de 844 levaria ~16 s pra
+   agulha chegar e o teste ficava parado esperando entre as fases.
+   Agora o teto é o maior entre 52 e alvo/5: chega em ~5-6 s seja
+   100 ou 900 Mbps, sempre subindo, sem passar do medido. */
+function needleStep(shown, velocity, targetRaw, dt) {
+  const remaining = Math.max(0, targetRaw - shown);
+  if (remaining < 0.02) return { shown: targetRaw, velocity: 0 };
+  const maxVel = Math.max(52, targetRaw / 5);
+  const desired = Math.min(maxVel, Math.max(9, remaining * 1.2));
+  velocity += (desired - velocity) * (1 - Math.exp(-dt / 0.45));
+  if (!(velocity > 0)) velocity = 0;
+  if (velocity > maxVel) velocity = maxVel;
+  const step = Math.min(velocity * dt, remaining);
+  shown += step;
+  if (remaining - step < 0.02) { shown = targetRaw; velocity = 0; }
+  return { shown, velocity };
+}
 function tick(t) {
   raf = requestAnimationFrame(tick);
   const rawDt = (t - lastT) / 1000 || 0.016;
@@ -725,25 +855,8 @@ function tick(t) {
     shown = 0; velocity = 0;
   } else if (monotonic) {
     target = targetRaw;
-    const remaining = Math.max(0, targetRaw - shown);
-    /* Contando TODOS os números, sem salto: rampa controlada POR TEMPO,
-       igual em monitor de 60, 144 ou 240 Hz e também com "reduzir
-       movimento" ligado (antes esse modo pulava direto pro medido:
-       0 -> 335 de uma vez). Teto de 52 Mbps/s: rápido, mas dá pra ver
-       a contagem subindo número a número desde o zero (335 leva ~7 s,
-       dentro da fase de 8 s). Passo por quadro <= 0,98 garante que o
-       inteiro nunca pula, mesmo se um quadro atrasar. Arranca
-       acelerando igual carro, força no talo e freia macio no alvo.
-       Nunca desce, nunca passa do medido. */
-    const maxStep = 0.98;
-    const maxVel = Math.min(52, maxStep / dt);
-    const desired = Math.min(maxVel, Math.max(9, remaining * 1.2));
-    velocity += (desired - velocity) * (1 - Math.exp(-dt / 0.45));
-    if (!(velocity > 0)) velocity = 0;
-    if (velocity > maxVel) velocity = maxVel;
-    const step = Math.min(velocity * dt, maxStep, remaining);
-    shown += step;
-    if (remaining - step < 0.02) { shown = targetRaw; velocity = 0; }
+    const r = needleStep(shown, velocity, targetRaw, dt);
+    shown = r.shown; velocity = r.velocity;
     // trava dura do invariante, independente da física acima
     shown = Math.min(Math.max(shown, prevShown), Math.max(prevShown, targetRaw));
     // card acompanha o inteiro do velocímetro, um a um
@@ -822,9 +935,9 @@ function animateShownTo(to, dur, opts) {
     wake();
   });
 }
-/* Espera o número contar até o resultado da fase (um a um) antes
-   de trocar: nenhum número pulado, mesmo com "reduzir movimento"
-   ligado — a rampa de 52 Mbps/s é a contagem visível pedida. */
+/* Espera a agulha chegar no resultado da fase antes de trocar,
+   com teto de tempo: fluidez do fluxo inteiro vem primeiro, a
+   troca de fase nunca fica esperando a contagem. */
 function settleShown(maxMs) {
   if (shown >= targetRaw - 1e-9) return Promise.resolve();
   return new Promise(resolve => {
@@ -876,13 +989,13 @@ async function runTest() {
     await phaseUI('download', '↓ DOWNLOAD', '2 de 3 — medindo o download…', 'Mbps');
     results.download = await downloadPhase(v => setTarget(v));
     setTarget(results.download);
-    await settleShown(); // conta um a um até o resultado da fase
+    await settleShown(3000); // agulha chega no resultado, sem travar o fluxo
     setCard('download', results.download > 0 ? fmt(results.download) : '—');
 
     await phaseUI('upload', '↑ UPLOAD', '3 de 3 — medindo o upload…', 'Mbps');
     results.upload = await uploadPhase(v => setTarget(v));
     setTarget(results.upload);
-    await settleShown();
+    await settleShown(3000);
     setCard('upload', results.upload > 0 ? fmt(results.upload) : '—');
     await finish(results);
   } catch (err) {
@@ -972,7 +1085,7 @@ startBtn.addEventListener('click', () => {
   wake();
   runTest();
 });
-window.__husky = { makeMeter, downloadPhase, uploadPhase, pingPhase, parseCfServerTime, calcPingSample, PING_ENDPOINTS, DOWN_ENDPOINTS, UP_ENDPOINTS }; // testes locais
+window.__husky = { makeMeter, downloadPhase, uploadPhase, pingPhase, parseCfServerTime, calcPingSample, orderedEndpoints, fetchDownload, needleStep, PING_ENDPOINTS, DOWN_ENDPOINTS, UP_ENDPOINTS, get lastPingHost() { return lastPingHost; }, get lastPingColo() { return lastPingColo; } }; // testes locais
 
 /* ---------------- Relógio, clima, histórico (leves) ---------------- */
 function clock() {
