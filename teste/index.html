@@ -527,7 +527,7 @@ let monotonic = false; // download/upload: exibição SÓ SOBE na fase
 let mode = 'idle';     // idle | ping | speed | transition | result
 let activePhase = null;
 let pingValue = null;  // ms final do ping (durante, centro mostra ···)
-let pulseValue = 0;    // ponteiro pulsando no ping (não é velocidade)
+let pulseValue = 0;    // intensidade 0..1 do redondo central do ping
 let pulsePhase = 0;    // fase acumulada por dt: engasgo não teleporta o pulso
 let pulseElapsed = 0;  // entrada macia do pulso (fade-in do envelope)
 let pulseLevel = 1;    // acalma quando o ms aparece, antes de trocar de fase
@@ -560,24 +560,46 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
   ctx.drawImage(staticLayer, 0, 0, W, H);
-  const needle = mode === 'ping' ? pulseValue : shown;
+  const needle = shown; // ping: ponteiro parado no zero
   const f = frac(needle);
   const a = START + f * SWEEP;
-  const pulseK = mode === 'ping' ? pulseShape * Math.min(1, pulseValue / 26) : 0;
+  const pulseK = mode === 'ping' ? pulseValue : 0;
+  if (mode === 'ping') {
+    // anel do velocímetro respirando leve, sem arco de velocidade
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, START, START + SWEEP);
+    ctx.strokeStyle = arcGrad;
+    ctx.globalAlpha = 0.07 + 0.13 * pulseK;
+    ctx.lineWidth = R * (0.018 + 0.010 * pulseK);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    // redondo no meio pulsando em volta dos pontinhos/ms
+    ctx.beginPath();
+    ctx.arc(cx, cy + R * 0.02, R * 0.315, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(47,212,255,${0.035 + 0.055 * pulseK})`;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy + R * 0.02, R * (0.335 + 0.035 * pulseK), 0, Math.PI * 2);
+    ctx.strokeStyle = '#2fd4ff';
+    ctx.globalAlpha = 0.20 + 0.38 * pulseK;
+    ctx.lineWidth = Math.max(1.5, R * 0.012);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
   if (f > 0.001) {
     // brilho do arco (camada larga e transparente, sem shadowBlur pesado)
     ctx.beginPath();
     ctx.arc(cx, cy, R, START, a);
     ctx.strokeStyle = arcGrad;
-    ctx.globalAlpha = mode === 'ping' ? 0.10 + 0.16 * pulseK : 0.16;
+    ctx.globalAlpha = 0.16;
     ctx.lineWidth = R * 0.11;
     ctx.lineCap = 'round';
     ctx.stroke();
     // arco principal fino e vivo
     ctx.beginPath();
     ctx.arc(cx, cy, R, START, a);
-    ctx.globalAlpha = mode === 'ping' ? 0.55 + 0.45 * pulseK : 1;
-    ctx.lineWidth = R * (mode === 'ping' ? 0.04 + 0.02 * pulseK : 0.05);
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = R * 0.05;
     ctx.stroke();
     // núcleo claro do arco: sensação de luz sem shadowBlur
     ctx.beginPath();
@@ -686,22 +708,20 @@ function tick(t) {
   } else if (mode === 'transition') {
     velocity = 0; // transição acabou neste quadro: segura até a próxima fase
   } else if (mode === 'ping') {
-    /* Ping não sobe como download: ponteiro respira embaixo.
+    /* Ping não mexe no ponteiro: ele fica parado no zero e só o
+       redondo do meio (com os pontinhos/ms) e o anel pulsam leve.
        Onda calma de 0,7 Hz com forma suavizada (descansa nas pontas),
        fase acumulada por dt com teto — se um quadro atrasar, o pulso
-       continua de onde estava, sem teleportar. Base e amplitude
-       entram em ritmos diferentes (800/1200 ms), então não nasce já
-       no alto nem acelera de repente; quando o ms aparece, o nível
-       acalma pra troca de fase sair macia. */
+       continua de onde estava, sem teleportar. Quando o ms aparece,
+       o nível acalma pra troca de fase sair macia. */
     pulseElapsed += dt;
     pulsePhase += dt * Math.PI * 2 * 0.7;
     const u = 0.5 - 0.5 * Math.cos(pulsePhase);
     pulseShape = u * u * (3 - 2 * u);
     const levelTarget = pingValue == null ? 1 : 0.35;
     pulseLevel += (levelTarget - pulseLevel) * (1 - Math.exp(-dt / 0.28));
-    pulseValue = reduced ? 18 : pulseLevel *
-      (10 * smootherstep(pulseElapsed / 0.8) +
-       16 * pulseShape * smootherstep(pulseElapsed / 1.2)); // 0 -> 10..26
+    pulseValue = reduced ? 0.45 : pulseLevel *
+      smootherstep(pulseElapsed / 0.8) * pulseShape; // intensidade 0..1
     shown = 0; velocity = 0;
   } else if (monotonic) {
     target = targetRaw;
@@ -792,7 +812,7 @@ function setTarget(v) {
    a descida só acontece ENTRE fases, animada. */
 function animateShownTo(to, dur, opts) {
   if (opts && opts.fadeOut && frozenCenter == null) frozenCenter = centerTextNow();
-  if (reduced || shown === to) {
+  if (reduced || (shown === to && !(opts && opts.fadeOut))) {
     shown = to; velocity = 0; lastDrawn = -1;
     if (opts && opts.fadeOut) displayAlpha = 0;
     wake(); return Promise.resolve();
@@ -819,8 +839,7 @@ async function phaseUI(name, label, text, unit) {
   activePhase = name;
   lastCardInt = -1;
   if (name === 'ping') {
-    // se o ponteiro estava alto (reteste), volta macio antes de pulsar
-    if (mode === 'ping') shown = pulseValue;
+    // se o ponteiro estava alto (reteste), volta macio pro zero
     if (shown > 0.01) {
       frozenCenter = centerTextNow();
       mode = 'transition'; monotonic = false;
@@ -833,14 +852,13 @@ async function phaseUI(name, label, text, unit) {
     wake();
     return;
   }
-  /* Ponteiro volta macio pro zero — inclusive saindo do pulso do
-     ping, que antes cortava seco pro zero — e só então a fase sobe.
-     O texto antigo some com fade durante a volta; o novo entra com
-     fade quando a fase começa. */
+  /* Ponteiro volta macio pro zero e só então a fase sobe. Saindo
+     do ping ele já está no zero: só o texto/redondo somem com fade
+     curto. O texto novo entra com fade quando a fase começa. */
   frozenCenter = centerTextNow();
-  if (mode === 'ping') shown = pulseValue;
+  const saindoDoPing = mode === 'ping';
   mode = 'transition'; monotonic = false;
-  await animateShownTo(0, name === 'download' ? 700 : 820, { fadeOut: true });
+  await animateShownTo(0, saindoDoPing ? 350 : 820, { fadeOut: true });
   mode = 'speed'; monotonic = true;
   shown = 0; velocity = 0; target = 0; targetRaw = 0; lastDrawn = -1;
   setDisplay(label, unit);
