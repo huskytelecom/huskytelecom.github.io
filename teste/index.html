@@ -50,13 +50,6 @@
      uma vez numa camada fora da tela; por quadro só arco + ponteiro + número. */
   .gauge-wrap{position:relative;width:min(88vw,400px);aspect-ratio:1;margin:clamp(10px,2.5vh,24px) auto 0;contain:layout paint}
   canvas#gauge{display:block;width:100%;height:100%}
-  .gauge-arc{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-  .needle{position:absolute;left:63.2%;top:50%;width:25.1%;height:2.2%;background:#eaf6ff;
-    clip-path:polygon(0 0,100% 50%,0 100%);transform-origin:0 50%;will-change:transform;pointer-events:none}
-  .gauge-phase,.gauge-num,.gauge-unit{position:absolute;left:0;right:0;text-align:center;pointer-events:none}
-  .gauge-phase{top:24%;color:var(--cyan);font-size:clamp(.72rem,3.4vw,.95rem);font-weight:800;letter-spacing:.08em}
-  .gauge-num{top:50%;transform:translateY(-50%);font-size:clamp(3.4rem,17vw,5.1rem);font-weight:300;line-height:1;font-variant-numeric:tabular-nums}
-  .gauge-unit{top:68%;color:var(--muted);font-size:clamp(.72rem,3.4vw,.95rem);font-weight:700}
   .status{min-height:1.5rem;margin:2px 0 12px;color:var(--muted);text-align:center}
   .status.error{color:#ff8a8a}
   .results{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -115,17 +108,6 @@
 
   <section class="gauge-wrap" aria-label="Velocidade atual">
     <canvas id="gauge" role="img" aria-label="Velocímetro"></canvas>
-    <svg class="gauge-arc" viewBox="0 0 400 400" aria-hidden="true">
-      <defs><linearGradient id="arcGrad" x1="0" y1="1" x2="1" y2="0">
-        <stop offset="0" stop-color="#1a8cff"/><stop offset=".55" stop-color="#2fd4ff"/><stop offset="1" stop-color="#2fe6a8"/>
-      </linearGradient></defs>
-      <circle id="gaugeArc" cx="200" cy="200" r="176" fill="none" stroke="url(#arcGrad)"
-        stroke-width="15" stroke-linecap="round" transform="rotate(135 200 200)"/>
-    </svg>
-    <div id="needle" class="needle" aria-hidden="true"></div>
-    <div id="gaugePhase" class="gauge-phase">PRONTO</div>
-    <div id="gaugeNum" class="gauge-num">0,00</div>
-    <div id="gaugeUnit" class="gauge-unit">Mbps</div>
   </section>
 
   <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
@@ -437,6 +419,7 @@ let shown = 0;        // valor exibido (contínuo)
 let velocity = 0;
 let targetRaw = 0;    // valor medido (chega a cada 100 ms)
 let target = 0;       // alvo suavizado que o ponteiro persegue
+let monotonic = false; // download/upload: exibição SÓ SOBE na fase
 let phaseLabel = 'PRONTO';
 let unitLabel = 'Mbps';
 let raf = 0, lastT = 0;
@@ -480,9 +463,14 @@ function draw() {
   ctx.fillText(unitLabel, cx, cy + R * 0.42);
 }
 
-/* Física tipo Speedtest/carro: o alvo é suavizado (sem tremida),
-   o ponteiro acelera, ganha velocidade e freia ao chegar, sem
-   parar-e-arrancar a cada leitura e sem pular número. */
+/* Física tipo Speedtest/carro: acelera, ganha velocidade e freia ao
+   chegar, sem parar-e-arrancar a cada leitura e sem pular número.
+   Em download/upload a exibição é MONOTÔNICA por construção:
+   - o alvo da fase nunca abaixa (setTarget guarda o maior);
+   - a velocidade nunca fica negativa e o passo de cada quadro é
+     limitado ao que falta pro alvo: shown fica sempre entre o valor
+     do quadro anterior e o alvo. Não desce, não passa do alvo,
+     mesmo se a leitura cair (383 -> 313 segura o 383 na fase). */
 function tick(t) {
   raf = requestAnimationFrame(tick);
   const rawDt = (t - lastT) / 1000 || 0.016;
@@ -494,15 +482,35 @@ function tick(t) {
     if (gap > 50) longFrames++;
     if (gap > maxGap) maxGap = gap;
   }
-  // alvo suavizado: persegue a leitura sem tremer junto com ela
-  target += (targetRaw - target) * (1 - Math.exp(-dt / 0.18));
-  if (reduced) { shown = targetRaw; target = targetRaw; velocity = 0; }
-  else {
-    const omega = 6.5; // mola amortecida no ponto certo: sobe e assenta
+  const prevShown = shown;
+  if (reduced) {
+    shown = monotonic ? Math.max(shown, targetRaw) : targetRaw;
+    target = targetRaw; velocity = 0;
+  } else if (monotonic) {
+    target = targetRaw;
+    const remaining = Math.max(0, targetRaw - shown);
+    // velocidade desejada proporcional ao que falta: arranca como
+    // carro acelerando e freia sozinho perto do alvo
+    const desired = remaining / 0.42;
+    velocity += (desired - velocity) * (1 - Math.exp(-dt / 0.18));
+    if (!(velocity > 0)) velocity = 0;
+    const step = velocity * dt;
+    if (step >= remaining) { shown = targetRaw; velocity = 0; }
+    else shown += step;
+    if (targetRaw - shown < 0.05) { shown = targetRaw; velocity = 0; }
+    // trava dura do invariante, independente da física acima
+    shown = Math.min(Math.max(shown, prevShown), Math.max(prevShown, targetRaw));
+  } else {
+    // ping/resultado: alvo suavizado + mola amortecida
+    target += (targetRaw - target) * (1 - Math.exp(-dt / 0.18));
+    const omega = 6.5;
     const accel = (target - shown) * omega * omega - velocity * 2 * omega;
     velocity += accel * dt;
     shown += velocity * dt;
     if (shown < 0) { shown = 0; velocity = Math.max(0, velocity); }
+    // sem overshoot: nunca sobe acima do alvo nem do quadro anterior
+    const cap = Math.max(prevShown, targetRaw);
+    if (shown > cap) { shown = cap; velocity = Math.min(velocity, 0); }
     if (Math.abs(targetRaw - shown) < 0.05 &&
         Math.abs(target - targetRaw) < 0.05 && Math.abs(velocity) < 2) {
       shown = targetRaw; target = targetRaw; velocity = 0;
@@ -529,27 +537,37 @@ function setActive(name) {
   for (const n of ['ping', 'download', 'upload'])
     $(n + 'Card').classList.toggle('active', n === name);
 }
+/* Leitura ao vivo: em download/upload o alvo só sobe na fase — se a
+   medição cair, a tela segura o maior valor já mostrado. */
+function setTarget(v) {
+  targetRaw = monotonic ? Math.max(targetRaw, v) : v;
+  wake();
+}
 function phaseUI(name, label, text, unit) {
   phaseLabel = label; unitLabel = unit;
   statusEl.textContent = text;
   setActive(name);
-  targetRaw = 0; wake();
+  monotonic = name === 'download' || name === 'upload';
+  // troca de fase é corte seco pra zero: sem animação descendo do
+  // valor da fase anterior pra dentro da nova (era o 383 -> 313)
+  shown = 0; velocity = 0; target = 0; targetRaw = 0; lastDrawn = -1;
+  wake();
 }
 
 async function runTest() {
   try {
     phaseUI('ping', 'PING', '1 de 3 — medindo o ping…', 'ms');
-    results.ping = await pingPhase(v => { targetRaw = v; setCard('ping', String(Math.round(v))); wake(); });
+    results.ping = await pingPhase(v => { setTarget(v); setCard('ping', String(Math.round(v))); });
     setCard('ping', String(Math.round(results.ping)));
 
     phaseUI('download', 'DOWNLOAD', '2 de 3 — medindo o download…', 'Mbps');
-    results.download = await downloadPhase(v => { targetRaw = v; setCard('download', String(Math.round(v))); wake(); });
+    results.download = await downloadPhase(v => { setTarget(v); setCard('download', String(Math.round(Math.max(v, shown)))); });
     setCard('download', results.download > 0 ? fmt(results.download) : '—');
     if (!(results.download > 0))
       netDiag('Download falhou em todos os servidores. Manda print deste diagnóstico.');
 
     phaseUI('upload', 'UPLOAD', '3 de 3 — medindo o upload…', 'Mbps');
-    results.upload = await uploadPhase(v => { targetRaw = v; setCard('upload', String(Math.round(v))); wake(); });
+    results.upload = await uploadPhase(v => { setTarget(v); setCard('upload', String(Math.round(Math.max(v, shown)))); });
     setCard('upload', results.upload > 0 ? fmt(results.upload) : '—');
     finish(results);
   } catch (err) {
@@ -561,7 +579,11 @@ async function runTest() {
 function finish(m) {
   running = false; counting = false;
   phaseLabel = 'RESULTADO'; unitLabel = 'Mbps download';
-  targetRaw = m.download || 0;
+  monotonic = false;
+  // corte seco pro resultado: nada de ponteiro descendo animado
+  // do upload pro download (383 -> 313 na frente do usuário)
+  shown = target = targetRaw = m.download || 0;
+  velocity = 0; lastDrawn = -1;
   setCard('ping', String(Math.round(m.ping)));
   setCard('download', m.download > 0 ? fmt(m.download) : '—');
   setCard('upload', m.upload > 0 ? fmt(m.upload) : '—');
@@ -583,7 +605,8 @@ function finish(m) {
 
 function fail() {
   running = false; counting = false;
-  phaseLabel = 'ERRO'; targetRaw = 0;
+  phaseLabel = 'ERRO'; monotonic = false;
+  shown = target = targetRaw = 0; velocity = 0; lastDrawn = -1;
   statusEl.classList.add('error');
   statusEl.textContent = 'Não deu para concluir o teste. Confira a conexão e tente de novo.';
   setActive(null);
@@ -597,7 +620,7 @@ startBtn.addEventListener('click', () => {
   running = true;
   results.ping = results.download = results.upload = null;
   setCard('ping', '—'); setCard('download', '—'); setCard('upload', '—');
-  shown = 0; velocity = 0; target = 0; targetRaw = 0;
+  shown = 0; velocity = 0; target = 0; targetRaw = 0; monotonic = false;
   frames = 0; longFrames = 0; maxGap = 0; counting = true;
   diagLines.length = 0;
   $('netdiag').hidden = true; $('netdiag').textContent = '';
