@@ -1,6 +1,6 @@
 @echo off
-title Atualizar servidor Husky sync-leve-18-limpeza
-set "ESPERADO=sync-leve-18-limpeza"
+title Atualizar servidor Husky sync-leve-19-remoto
+set "ESPERADO=sync-leve-19-remoto"
 set "BASE=%~dp0"
 set "SERVER=%BASE%server"
 
@@ -69,7 +69,7 @@ echo.
 echo PRONTO. Servidor %ESPERADO% publicado e confirmado.
 echo Agora abre o app e confere: clientes online atualizaram
 echo e a ultima sincronizacao ficou recente.
-echo Depois abre o app Husky e confere se esta tudo normal.
+echo Depois testa o acesso remoto no app pelo 4G, porta 80.
 pause
 exit /b 0
 

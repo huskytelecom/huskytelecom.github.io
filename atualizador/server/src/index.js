@@ -49,7 +49,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-18-limpeza";
+const SERVER_VERSION = "sync-leve-19-remoto";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -4674,7 +4674,7 @@ function proxyRequestView(row) {
     error: row.error_code
       ? { code: row.error_code, message: row.error_message || row.error_code }
       : null,
-    ...(inFlight ? { pollAfterMs: 100 } : {}),
+    ...(inFlight ? { pollAfterMs: 50 } : {}),
   };
 }
 
