@@ -1,6 +1,6 @@
 @echo off
-title Atualizar servidor Husky sync-leve-17
-set "ESPERADO=sync-leve-17"
+title Atualizar servidor Husky sync-leve-18-limpeza
+set "ESPERADO=sync-leve-18-limpeza"
 set "BASE=%~dp0"
 set "SERVER=%BASE%server"
 
@@ -69,7 +69,7 @@ echo.
 echo PRONTO. Servidor %ESPERADO% publicado e confirmado.
 echo Agora abre o app e confere: clientes online atualizaram
 echo e a ultima sincronizacao ficou recente.
-echo Depois: importa husky-proxy.rsc na RB e instala o HuskyApp-4.3.5.apk.
+echo Depois abre o app Husky e confere se esta tudo normal.
 pause
 exit /b 0
 

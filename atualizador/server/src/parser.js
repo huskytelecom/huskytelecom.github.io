@@ -71,10 +71,6 @@ export function capitalize(s) {
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
 
-export function capitalizeWords(s) {
-  return String(s || "").split(/\s+/).filter(Boolean).map(capitalize).join(" ");
-}
-
 function splitName(raw) {
   const name = String(raw || "").replace(/[^a-z]/g, "");
   if (name.length < 2) return "";

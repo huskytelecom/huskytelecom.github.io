@@ -1,9 +1,7 @@
 // Husky Telecom — backend (Cloudflare Worker + D1, sem dependências npm).
 //
 // Contrato (Android e MikroTik seguem exatamente isto):
-//   Admin (Bearer ADMIN_TOKEN): POST /v1/admin/pairing-codes,
-//                               POST /v1/admin/mikrotik-token
-//   Pareamento:                 POST /v1/pair
+//   Admin: POST /v1/admin/mikrotik-token
 //   Login usuário/senha:        POST /v1/login
 //   Usuários (admin/Socram):    POST /v1/admin/users (temporary:true opcional)
 //                               POST /v1/login/change-password
@@ -32,15 +30,7 @@
 //                               GET  /v1/mikrotik/commands?limit=5
 //                               GET  /v1/mikrotik/commands/wait?wait=40
 //                               POST /v1/mikrotik/commands/:id/result
-//   VPN automática:             POST /v1/app/vpn-profile (aparelho)
-//                               POST /v1/admin/vpn-config (admin)
-//                               POST /v1/app/admin/vpn-config (Socram)
-//                               A MikroTik recebe vpn_provision/vpn_revoke
-//                               pela fila de comandos e confirma o resultado.
-//                               GET  /v1/admin/vpn-identities.rsc (admin)
-//                               POST /v1/admin/vpn-imported (admin)
-//                               DELETE /v1/admin/vpn-devices/:id (admin)
-//   Proxy roteador sem VPN:     POST /v1/app/router-proxy/sessions
+//   Proxy roteador:     POST /v1/app/router-proxy/sessions
 //                               GET  /v1/app/router-proxy/sessions/:id
 //                               DELETE /v1/app/router-proxy/sessions/:id
 //                               POST /v1/app/router-proxy/sessions/:id/requests
@@ -48,11 +38,10 @@
 //                               GET  /v1/app/router-proxy/sessions/:id/requests/:rid
 //                               GET  /v1/mikrotik/router-proxy/next-rsc
 //                               POST /v1/mikrotik/router-proxy/requests/:rid/result-raw
-//                               (legado, RB real não usa: poll/result JSON)
 //   Público:                    GET  /v1/health
 //
-// Segurança: tokens aleatórios guardados só como hash SHA-256; códigos de
-// pareamento idem, uso único e com expiração; rate limit geral em memória + sensíveis no D1; sem CORS
+// Segurança: tokens aleatórios guardados só como hash SHA-256;
+// rate limit geral em memória + sensíveis no D1; sem CORS
 // (app nativo e MikroTik não precisam); logs sem segredos (este arquivo
 // não loga corpo, token nem senha).
 
@@ -60,7 +49,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-17";
+const SERVER_VERSION = "sync-leve-18-limpeza";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -540,7 +529,7 @@ async function rateLimit(db, key, limit, windowSec) {
 // Limite geral por IP em memória do isolate: NÃO grava no D1 a cada
 // requisição (polling da MikroTik/app estourava as escritas do plano
 // grátis). É uma trava grossa contra flood; os limites sensíveis
-// (login, esqueci a senha, VPN, erros) continuam no D1, persistentes.
+// (login, esqueci a senha, erros) continuam no D1, persistentes.
 const memoryRateBuckets = new Map();
 function memoryRateLimit(key, limit, windowSec) {
   const nowSec = Math.floor(Date.now() / 1000);
@@ -561,7 +550,7 @@ function memoryRateLimit(key, limit, windowSec) {
 
 function clientIp(request) {
   // Só o header que a Cloudflare injeta. X-Forwarded-For é forjável por
-  // quem chama direto e furaria rate limit e o bloqueio de VPN no Wi-Fi
+  // quem chama direto e furaria rate limit
   // da Husky (comparação com o IP público da MikroTik).
   const ip = (request.headers.get("cf-connecting-ip") || "").trim();
   return ip && ip.length <= 64 ? ip : "unknown";
@@ -939,25 +928,6 @@ async function serializeClients(db, onlyId = null) {
 async function serializeClient(db, id) {
   const list = await serializeClients(db, id);
   return list.find((c) => c.id === id) || null;
-}
-
-/**
- * Soma consumo pelo delta da sessão: bytes são cumulativos na sessão.
- * - Primeira leitura de uma sessão/interface: só grava a baseline,
- *   delta zero. O acumulado histórico dela NÃO vira consumo de hoje
- *   (foi isso que inflou a primeira sincronização para 1373 GB).
- * - Mesma sessão, contador maior: entra só a diferença (snapshot repetido
- *   com o mesmo valor soma zero, não duplica).
- * - Contador menor que o anterior numa direção (reset de interface,
- *   reconexão com o mesmo id, ou uma sessão duplicada que saiu da
- *   soma): aquela direção conta zero e a baseline passa a ser o valor
- *   atual; a outra direção segue contando o crescimento dela. Contar
- *   o valor atual aqui duplicaria bytes já contados.
- */
-function usageDelta(prevTotal, total) {
-  if (prevTotal === undefined || prevTotal === null) return 0;
-  if (total >= prevTotal) return total - prevTotal;
-  return 0;
 }
 
 /**
@@ -1374,68 +1344,7 @@ async function handleAppAdminAppUpdate(request, env, db) {
   });
 }
 
-// ------------------------------------------------------------- admin / pair
-
-async function createPairingCode(db, body, actor) {
-  let role = body.role === undefined ? "father" : body.role;
-  if (role !== "father" && role !== "admin") throw new HttpError(400, "role deve ser father ou admin");
-  let username = DEFAULT_LOGIN_USERNAMES[role];
-  let user = null;
-  if (body.username !== undefined && body.username !== null && body.username !== "") {
-    username = normalizeAppUsername(body.username);
-    user = await one(db, "SELECT * FROM app_users WHERE username = ?", username);
-    if (!user) throw new HttpError(404, "usuário não encontrado");
-    if (user.disabled_at) throw new HttpError(400, "este usuário está desativado");
-    role = user.role;
-  } else {
-    user = await one(db, "SELECT * FROM app_users WHERE username = ?", username);
-    if (user && user.disabled_at) user = null;
-  }
-  const ttlMinutes = optInt(body.ttlMinutes, "ttlMinutes", 1, 1440) ?? 15;
-  const code = randomReadable(8);
-  const expiresAt = new Date(Date.now() + ttlMinutes * 60_000).toISOString();
-  await run(
-    db,
-    `INSERT INTO pairing_codes
-       (id, code_hash, role, username, user_id, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    crypto.randomUUID(), await sha256Hex(code), role, username,
-    user ? user.id : null, expiresAt, nowIso(),
-  );
-  await audit(db, actor, "pairing_code_created", { role, username, ttlMinutes });
-  return json({
-    code, expiresAt, ttlMinutes, username,
-    pairPayload: `husky://pair?code=${code}`, role,
-  }, 201);
-}
-
-async function handleCreatePairingCode(request, env, db) {
-  await requireAdmin(request, env);
-  return createPairingCode(db, await readBody(request), "admin");
-}
-
-async function handleAppCreatePairingCode(request, env, db) {
-  const auth = await requireScope(request, db, "device");
-  const body = await readBody(request);
-  const requestedRole = body.role === undefined ? "father" : body.role;
-  if (auth.role === "father") {
-    // Aba Código também existe no app do pai, mas ele só gera o próprio:
-    // nem código admin, nem código de outro usuário existente.
-    const ownUsername = auth.username || DEFAULT_LOGIN_USERNAMES.father;
-    const requestedUsername = body.username
-      ? normalizeAppUsername(body.username) : ownUsername;
-    if (requestedRole !== "father" || requestedUsername !== ownUsername) {
-      throw new HttpError(403, "tu só podes gerar o teu próprio código");
-    }
-    body.username = ownUsername;
-    await rateLimit(db, `app-code:${auth.deviceId}`, 10, 3600);
-  } else if (auth.role === "admin") {
-    await rateLimit(db, `app-code:${auth.deviceId}`, 30, 3600);
-  } else {
-    throw new HttpError(403, "este aparelho não pode gerar código");
-  }
-  return createPairingCode(db, body, `device:${auth.deviceId}`);
-}
+// ------------------------------------------------------------- admin
 
 async function handleMikrotikToken(request, env, db) {
   await requireAdmin(request, env);
@@ -1447,56 +1356,9 @@ async function handleMikrotikToken(request, env, db) {
   return json({ token, scope: "mikrotik", createdAt: nowIso() }, 201);
 }
 
-async function handlePair(request, env, db) {
-  const body = await readBody(request);
-  const rawCode = reqString(body.code, "code", 32);
-  const code = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const deviceName = reqString(body.deviceName, "deviceName", 80);
-  const fcmToken = optString(body.fcmToken, "fcmToken", 512);
-
-  // Rate limit mais rígido no pareamento: por IP e por código.
-  await rateLimit(db, `pair:ip:${clientIp(request)}`, 20, 600);
-  await rateLimit(db, `pair:code:${await sha256Hex(code)}`, 10, 600);
-
-  const row = await one(db, "SELECT * FROM pairing_codes WHERE code_hash = ?", await sha256Hex(code));
-  if (!row || row.used_at || row.expires_at <= nowIso()) {
-    throw new HttpError(401, "código inválido ou expirado");
-  }
-  if (row.user_id) {
-    const codeUser = await one(db, "SELECT * FROM app_users WHERE id = ?", row.user_id);
-    if (!codeUser || codeUser.disabled_at) {
-      throw new HttpError(401, "código inválido ou expirado");
-    }
-  }
-  const used = await run(
-    db, "UPDATE pairing_codes SET used_at = ? WHERE id = ? AND used_at IS NULL", nowIso(), row.id,
-  );
-  if (!used.meta || used.meta.changes === 0) throw new HttpError(401, "código inválido ou expirado");
-
-  const deviceId = crypto.randomUUID();
-  await run(
-    db,
-    `INSERT INTO devices
-       (id, name, role, fcm_token, user_id, username, created_at, last_seen_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    deviceId, deviceName, row.role, fcmToken ?? null,
-    row.user_id || null, row.username || null, nowIso(), nowIso(),
-  );
-  const token = await issueToken(db, "device", deviceId);
-  await audit(db, `device:${deviceId}`, "paired",
-    { deviceName, role: row.role, username: row.username || null });
-  // Acesso remoto: o aparelho já nasce registrado para a VPN, sem o pai
-  // precisar tocar em nada. Se falhar aqui, o app registra ao abrir.
-  try { await ensureVpnDevice(env, db, deviceId, row.role); } catch { /* app tenta de novo */ }
-  return json({ deviceId, token, role: row.role,
-    username: row.username || null, serverTime: nowIso() }, 201);
-}
-
-
 // ------------------------------------------------------- login usuário/senha
 // Usuários padrão: antonioadminisp (pai) e ceohuskyisp (Socram/admin).
-// A senha pode ser o código gerado daquele papel; senha fixa é opcional.
-// O código de pareamento continua como recuperação.
+// Login só com usuário e senha; código antigo retorna 410.
 
 async function fixedLoginUsernames(db) {
   // Usuários padrão definidos pelo Socram: já vêm no sistema e não
@@ -1615,8 +1477,8 @@ async function upsertAppUser(db, body, actor, preserveDeviceId = null,
       temporary ? 1 : 0, temporaryExpiresAt, now, email || null,
       emailAlt || null);
   }
-  // Trocar/resetar a senha derruba sessões antigas desse usuário e revoga
-  // a VPN dos aparelhos antigos. No reset do pai, também derruba aparelhos
+  // Trocar/resetar a senha derruba sessões antigas desse usuário.
+  // No reset do pai, também derruba aparelhos
   // pareados só por código (role father, sem user_id). O aparelho admin
   // que fez a troca fica preservado.
   await invalidatePasswordResetTokens(db, userId);
@@ -1635,13 +1497,6 @@ async function upsertAppUser(db, body, actor, preserveDeviceId = null,
     await run(db,
       "UPDATE api_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL",
       now, device.id);
-    const vpn = await one(db, "SELECT * FROM vpn_devices WHERE device_id = ?", device.id);
-    if (vpn && vpn.status !== "revoked") {
-      await run(db,
-        `UPDATE vpn_devices SET status = 'revoked', revoked_at = ?, updated_at = ?
-          WHERE device_id = ?`, now, now, device.id);
-      await enqueueVpnCommand(db, "vpn_revoke", vpn, await vpnServerHost(db));
-    }
   }
   await audit(db, actor,
     temporary ? "app_user_temporary_password_set"
@@ -1814,7 +1669,6 @@ async function issueDeviceLogin(env, db, user, deviceName, fcmToken, auditAction
   const token = await issueToken(db, "device", deviceId);
   await audit(db, `device:${deviceId}`, auditAction,
     { username: user.username, role: user.role });
-  try { await ensureVpnDevice(env, db, deviceId, user.role); } catch { /* app tenta de novo */ }
   return json({ deviceId, token, role: user.role, username: user.username,
     mustChangePassword: false, serverTime: nowIso() }, 201);
 }
@@ -2867,18 +2721,7 @@ async function handleExport(request, env, db) {
 
 async function handleHeartbeat(request, env, db) {
   await requireScope(request, db, "mikrotik");
-  await rememberMikrotikPublicIp(env, request, db);
   const body = await readBody(request, 256 * 1024);
-  // A própria MikroTik informa o DDNS do IP Cloud. Assim ninguém precisa
-  // copiar host no PC/app: heartbeat autenticado configura e enfileira a
-  // liberação automática dos aparelhos pendentes.
-  const ddnsHost = optString(body.ddnsHost, "ddnsHost", 253);
-  if (ddnsHost && HOST_RE.test(ddnsHost.toLowerCase())) {
-    // setVpnServerHost já enfileira os pendentes.
-    await setVpnServerHost(db, ddnsHost.toLowerCase(), "mikrotik");
-  } else {
-    await queuePendingVpnDevices(db);
-  }
   // Heartbeat leve de presença: a MikroTik manda só os usernames ativos
   // (sem senha/IP/consumo) a cada 1 min. Isso renova last_active_at de
   // quem está no Active Connections mesmo entre snapshots e impede a
@@ -3466,7 +3309,8 @@ async function handleGetCommands(request, env, db, url) {
   const rows = await all(
     db,
     `SELECT id, type, username, payload_json FROM commands
-      WHERE status = 'pending' OR (status = 'delivered' AND lease_until < ?)
+      WHERE (status = 'pending' OR (status = 'delivered' AND lease_until < ?))
+        AND type IN ('create_client', 'cut', 'reactivate', 'check_client', 'proxy_start')
       ORDER BY created_at ASC, rowid ASC LIMIT 20`,
     now,
   );
@@ -3504,32 +3348,6 @@ async function handleGetCommands(request, env, db, url) {
     if (!claimed.meta || claimed.meta.changes === 0) continue;
     let payload = {};
     try { payload = row.payload_json ? JSON.parse(row.payload_json) : {}; } catch { payload = {}; }
-    if (row.type === "vpn_provision") {
-      const vpn = await one(db,
-        "SELECT * FROM vpn_devices WHERE device_id = ? AND identity = ?",
-        payload.deviceId, row.username);
-      if (!vpn || vpn.status === "revoked") {
-        await run(db,
-          `UPDATE commands SET status = 'failed', message = 'aparelho VPN revogado',
-             payload_json = NULL, lease_until = NULL, completed_at = ? WHERE id = ?`,
-          now, row.id);
-        continue;
-      }
-      // A PSK não fica no payload guardado: é descriptografada só aqui,
-      // na entrega HTTPS autenticada para a MikroTik.
-      payload = {
-        identity: vpn.identity,
-        serverHost: await vpnServerHost(db),
-        psk: await decryptPsk(env, vpn.psk_cipher),
-      };
-      if (!payload.serverHost) {
-        // Sem DDNS ainda: devolve para a fila sem segurar o lease.
-        await run(db,
-          "UPDATE commands SET status = 'pending', lease_until = NULL WHERE id = ?",
-          row.id);
-        continue;
-      }
-    }
     if (row.type === "proxy_start") {
       // Acorda o loop next-rsc. Se a sessão já fechou/expirou antes
       // da entrega, não acorda nada: comando falha sem ir para a RB.
@@ -3600,25 +3418,9 @@ async function handleCommandResult(request, env, db, ctx, commandId) {
     return json({ ok: true, command: { id: command.id, status } });
   }
 
-  if (command.type === "vpn_provision" || command.type === "vpn_revoke") {
-    if (ok && command.type === "vpn_provision") {
-      await run(db,
-        `UPDATE vpn_devices SET status = 'ready', imported_at = ?, updated_at = ?
-          WHERE device_id = ? AND identity = ? AND status = 'pending'`,
-        now, now, command.target_device_id, command.username);
-    }
-    if (ok && command.type === "vpn_revoke") {
-      await run(db,
-        `UPDATE vpn_devices SET status = 'revoked', revoked_at = ?, updated_at = ?
-          WHERE device_id = ? AND identity = ?`,
-        now, now, command.target_device_id, command.username);
-    }
-    await audit(db, "mikrotik", "vpn_command_result", {
-      commandId: command.id, type: command.type, identity: command.username, ok,
-    });
+  if (!['create_client', 'cut', 'reactivate', 'check_client'].includes(command.type)) {
     return json({ ok: true, command: { id: command.id, status } });
   }
-
   const { client } = await ensureClient(db, command.username);
   if (command.type === "check_client") {
     // Teste do aparelho nunca muda Online/Offline PPPoE.
@@ -3690,7 +3492,7 @@ async function handleCommandResult(request, env, db, ctx, commandId) {
 
 
 
-// ------------------------------------------------- proxy roteador (sem VPN)
+// ------------------------------------------------- proxy roteador
 // A RB está atrás de NAT, então nada entra nela: o app autenticado
 // abre uma sessão curta (10 min) para um cliente ONLINE e enfileira
 // requests HTTP; a RB autenticada (token mikrotik existente) busca
@@ -3727,9 +3529,7 @@ async function handleCommandResult(request, env, db, ctx, commandId) {
 // se um request antigo assim estiver na fila, o next-rsc o falha
 // com o mesmo erro em vez de entregar para a RB. Como a RB não vê
 // Set-Cookie/redirect/status, login do roteador por cookie e
-// redirect NÃO são capturados neste caminho (a jar/redirect do
-// código abaixo só serve ao poll/result JSON legado, que a RB
-// real não usa e ficou só por compatibilidade).
+// redirect NÃO são capturados neste caminho.
 // Ativação: abrir sessão enfileira o comando proxy_start e o
 // heartbeat/commands informam proxyActiveUntil (ISO),
 // proxyActiveUntilSec (epoch) e activeSessions para o gate do
@@ -3749,10 +3549,9 @@ const PROXY_MAX_RAW_RESPONSE_BYTES = 60000;
 // ou comprimido em gzip; remontado aqui até este teto.
 const PROXY_MAX_RESPONSE_BYTES = 1536 * 1024;
 const PROXY_MAX_RAW_CHUNKS = 32;
-// Legado poll/result JSON (RB real não usa): tetos antigos.
-const PROXY_LEGACY_MAX_REQUEST_BODY_BYTES = 128 * 1024;
-const PROXY_LEGACY_MAX_RESPONSE_BODY_BYTES = 2 * 1024 * 1024;
-const PROXY_LEGACY_MAX_CHUNK_BYTES = 64 * 1024;
+// Tetos do corpo/chunks guardados no D1 para o proxy atual.
+const PROXY_MAX_STORED_REQUEST_BODY_BYTES = 128 * 1024;
+const PROXY_MAX_STORED_CHUNK_BYTES = 64 * 1024;
 const PROXY_MAX_CHUNKS = 32;
 const PROXY_MAX_COOKIES = 50;
 const PROXY_METHODS = ["GET", "POST"];
@@ -3850,9 +3649,6 @@ function validProxyTargetIp(raw) {
   return null;
 }
 
-function proxyHostForUrl(ip) {
-  return ip.includes(":") ? `[${ip}]` : ip;
-}
 
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 function decodeBase64Strict(value, field, maxBytes) {
@@ -4341,159 +4137,6 @@ async function proxyCookieHeader(db, session, requestPath, scheme) {
     total += part.length + 2;
   }
   return parts.length ? parts.join("; ") : null;
-}
-
-/**
- * Processa os Set-Cookie da resposta para a jar da sessão e devolve
- * as escritas (para gravar em lote com o chunk). Domain diferente
- * do IP alvo recusa o cookie; Domain igual vira host-only (o
- * domínio não é guardado). Max-Age<=0 / Expires passado apaga.
- */
-async function proxyCookieWrites(db, session, requestRow, setCookies) {
-  const writes = [];
-  if (!setCookies.length) return writes;
-  const existing = await all(db,
-    "SELECT name, path FROM router_proxy_cookies WHERE session_id = ?",
-    session.id);
-  const keys = new Set(existing.map((c) => `${c.name}\n${c.path}`));
-  const now = nowIso();
-  const sessionExpired = Date.parse(session.expires_at) <= Date.now();
-  for (const raw of setCookies.slice(0, 32)) {
-    const segments = String(raw).split(";");
-    const first = segments.shift() || "";
-    const eq = first.indexOf("=");
-    if (eq < 1) continue;
-    const name = first.slice(0, eq).trim();
-    const value = first.slice(eq + 1).trim();
-    if (!HEADER_NAME_RE.test(name.toLowerCase()) || name.length > 128
-        || value.length > 4096 || /[\u0000-\u001f\u007f;]/.test(value)) continue;
-    let path = requestRow.path.slice(0, requestRow.path.lastIndexOf("/")) || "/";
-    let secure = 0;
-    let httpOnly = 0;
-    let expiresAt = null;
-    let deleteCookie = false;
-    let refuse = sessionExpired;
-    for (const segment of segments) {
-      const [attrRaw, ...rest] = segment.split("=");
-      const attr = attrRaw.trim().toLowerCase();
-      const attrValue = rest.join("=").trim();
-      if (attr === "path" && attrValue.startsWith("/")
-          && attrValue.length <= 512 && !/[\s\u0000-\u001f\u007f]/.test(attrValue)) {
-        path = attrValue;
-      } else if (attr === "secure") secure = 1;
-      else if (attr === "httponly") httpOnly = 1;
-      else if (attr === "domain") {
-        const domain = attrValue.replace(/^\./, "").toLowerCase();
-        if (domain !== session.target_ip) refuse = true;
-      } else if (attr === "max-age") {
-        const seconds = Number.parseInt(attrValue, 10);
-        if (Number.isInteger(seconds)) {
-          if (seconds <= 0) deleteCookie = true;
-          else expiresAt = new Date(Math.min(
-            Date.now() + seconds * 1000,
-            Date.parse(session.expires_at))).toISOString();
-        }
-      } else if (attr === "expires" && !expiresAt) {
-        const parsed = Date.parse(attrValue);
-        if (Number.isFinite(parsed)) {
-          if (parsed <= Date.now()) deleteCookie = true;
-          else expiresAt = new Date(Math.min(
-            parsed, Date.parse(session.expires_at))).toISOString();
-        }
-      }
-    }
-    if (refuse) continue;
-    const key = `${name}\n${path}`;
-    if (deleteCookie) {
-      writes.push(stmt(db,
-        "DELETE FROM router_proxy_cookies WHERE session_id = ? AND name = ? AND path = ?",
-        session.id, name, path));
-      keys.delete(key);
-      continue;
-    }
-    if (!keys.has(key) && keys.size >= PROXY_MAX_COOKIES) continue;
-    keys.add(key);
-    writes.push(stmt(db,
-      `INSERT INTO router_proxy_cookies
-         (session_id, name, value, path, secure, http_only, expires_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(session_id, name, path) DO UPDATE SET
-         value = excluded.value, secure = excluded.secure,
-         http_only = excluded.http_only, expires_at = excluded.expires_at,
-         updated_at = excluded.updated_at`,
-      session.id, name, value, path, secure, httpOnly, expiresAt, now, now));
-  }
-  return writes;
-}
-
-/**
- * Redirect: relativo ou absoluto para o MESMO IP e porta permitida
- * vira URL do proxy que o app intercepta. Outro host/porta/scheme:
- * bloqueado (Location removido, redirectBlocked=true), sem expor
- * o destino.
- */
-function rewriteProxyLocation(session, requestRow, location) {
-  const base = `${requestRow.scheme}://${proxyHostForUrl(session.target_ip)}`
-    + `:${requestRow.port}${requestRow.path}`
-    + (requestRow.query ? `?${requestRow.query}` : "");
-  let url;
-  try { url = new URL(location, base); } catch { return { blocked: true }; }
-  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!["http:", "https:"].includes(url.protocol) || host !== session.target_ip) {
-    return { blocked: true };
-  }
-  const scheme = url.protocol.slice(0, -1);
-  const port = url.port ? Number(url.port) : (scheme === "https" ? 443 : 80);
-  if (![80, 8080, 443].includes(port) || proxySchemeForPort(port) !== scheme) {
-    return { blocked: true };
-  }
-  const path = url.pathname.replace(/^\/+/, "/") || "/";
-  const query = url.search ? url.search.slice(1) : "";
-  const proxyUrl = `https://husky-proxy.invalid/${port}/${scheme}${path}`
-    + (query ? `?${query}` : "");
-  return {
-    blocked: false,
-    headerValue: proxyUrl,
-    redirect: { port, scheme, path, query, url: proxyUrl },
-  };
-}
-
-/**
- * Headers da resposta que o app pode ver: allowlist, sem
- * Set-Cookie (jar), sem Content-Length (recalculado na entrega),
- * Location reescrito e IP alvo raspado de qualquer valor.
- */
-function processProxyResponseHeaders(session, requestRow, rawHeaders) {
-  const headers = [];
-  const setCookies = [];
-  let redirect = null;
-  let redirectBlocked = false;
-  let originalContentLength = null;
-  let locationSeen = false;
-  for (const { name, value } of rawHeaders) {
-    if (name === "set-cookie") { setCookies.push(value); continue; }
-    if (name === "content-length") {
-      const parsed = Number.parseInt(value, 10);
-      if (Number.isInteger(parsed) && parsed >= 0) originalContentLength = parsed;
-      continue;
-    }
-    if (name === "location") {
-      if (locationSeen) continue;
-      locationSeen = true;
-      const rewritten = rewriteProxyLocation(session, requestRow, value);
-      if (rewritten.blocked) { redirectBlocked = true; continue; }
-      redirect = rewritten.redirect;
-      headers.push({ name, value: rewritten.headerValue });
-      continue;
-    }
-    if (!proxyHeaderAllowed(name, "response")) continue;
-    if (name === "content-encoding"
-        && !/^(identity|gzip|deflate|br)$/i.test(value)) continue;
-    const scrubbed = scrubProxyText(value, session,
-      { max: 4096, tokens: false });
-    headers.push({ name, value: scrubbed });
-  }
-  return { headers, setCookies, redirect, redirectBlocked, originalContentLength };
 }
 
 /**
@@ -5418,7 +5061,7 @@ async function handleGetProxyRequest(request, env, db, sessionId, requestId) {
     `SELECT chunk_index, data_base64 FROM router_proxy_response_chunks
       WHERE request_id = ? ORDER BY chunk_index ASC`, row.id);
   const parts = chunks.map((chunk) => decodeBase64Strict(
-    chunk.data_base64, "chunk", PROXY_LEGACY_MAX_CHUNK_BYTES));
+    chunk.data_base64, "chunk", PROXY_MAX_STORED_CHUNK_BYTES));
   let bodyBytes = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
   let offset = 0;
   for (const part of parts) { bodyBytes.set(part, offset); offset += part.length; }
@@ -5565,94 +5208,6 @@ function parseProxyRequestHeaders(row) {
 }
 
 /**
- * Poll JSON legado (compatibilidade; a RB real usa next-rsc).
- * Entrega no máximo 1 request com alvo/headers/corpo base64.
- */
-async function handleMikrotikProxyPoll(request, env, db) {
-  const auth = await requireScope(request, db, "mikrotik");
-  memoryRateLimit(`router-proxy-rb-poll:${auth.tokenId}`, 240, 60);
-  await cleanupRouterProxy(db);
-  const claimed = await claimNextProxyRequest(db);
-  if (claimed) {
-    const { row, session, leaseUntil } = claimed;
-    const appHeaders = parseProxyRequestHeaders(row);
-    const defaultPort = row.scheme === "https" ? 443 : 80;
-    const hostHeader = proxyHostForUrl(session.target_ip)
-      + (row.port === defaultPort ? "" : `:${row.port}`);
-    const headers = [{ name: "host", value: hostHeader },
-      ...appHeaders.filter((h) => !h.name.startsWith("x-husky-")
-        && h.name !== "cookie")];
-    const cookie = await proxyCookieHeader(db, session, row.path, row.scheme);
-    const appCookie = sanitizeProxyCookie(
-      appHeaders.find((h) => h.name === "cookie")?.value || "");
-    const mergedCookies = new Map();
-    for (const source of [sanitizeProxyCookie(cookie || ""), appCookie]) {
-      for (const pair of source.split(";")) {
-        const trimmed = pair.trim();
-        const eq = trimmed.indexOf("=");
-        if (eq > 0) mergedCookies.set(trimmed.slice(0, eq), trimmed);
-      }
-    }
-    if (mergedCookies.size) {
-      headers.push({ name: "cookie",
-        value: [...mergedCookies.values()].join("; ") });
-    }
-    const refererPath = appHeaders
-      .find((h) => h.name === "x-husky-referer-path")?.value || "";
-    if (refererPath) {
-      headers.push({ name: "referer",
-        value: `${row.scheme}://${session.target_ip}:${row.port}${refererPath}` });
-    }
-    if (appHeaders.some((h) => h.name === "x-husky-origin")) {
-      headers.push({ name: "origin",
-        value: `${row.scheme}://${session.target_ip}:${row.port}` });
-    }
-    headers.push({ name: "accept-encoding", value: "identity" });
-    headers.push({ name: "connection", value: "close" });
-    const bodyBytes = row.request_body_base64
-      ? decodeBase64Strict(row.request_body_base64, "bodyBase64",
-          PROXY_LEGACY_MAX_REQUEST_BODY_BYTES).length
-      : 0;
-    if (bodyBytes || row.method === "POST") {
-      headers.push({ name: "content-length", value: String(bodyBytes) });
-    }
-    const url = `${row.scheme}://${proxyHostForUrl(session.target_ip)}`
-      + `:${row.port}${row.path}` + (row.query ? `?${row.query}` : "");
-    return json({
-      ok: true,
-      serverVersion: SERVER_VERSION,
-      pollAfterMs: 250,
-      request: {
-        id: row.id,
-        sessionId: row.session_id,
-        attempt: row.attempts,
-        method: row.method,
-        scheme: row.scheme,
-        port: row.port,
-        targetIp: session.target_ip,
-        url,
-        path: row.path,
-        query: row.query,
-        headers,
-        bodyBase64: row.request_body_base64 || "",
-        deadlineAt: leaseUntil,
-        sessionExpiresAt: session.expires_at,
-      },
-    });
-  }
-  const gate = await proxyGate(db);
-  return json({
-    ok: true,
-    serverVersion: SERVER_VERSION,
-    request: null,
-    activeSessions: gate.activeSessions,
-    proxyActiveUntil: gate.proxyActiveUntil,
-    proxyActiveUntilSec: gate.proxyActiveUntilSec,
-    pollAfterMs: gate.activeSessions ? 500 : 5000,
-  });
-}
-
-/**
  * Resposta do next-rsc: linhas chave=valor simples, sempre as
  * mesmas 10 chaves na mesma ordem, valor = resto da linha (pode
  * conter "="). Montada em bytes para o bodyText preservar
@@ -5719,7 +5274,7 @@ async function handleMikrotikProxyNextRsc(request, env, db) {
     try {
       bodyBytes = row.request_body_base64
         ? decodeBase64Strict(row.request_body_base64, "bodyBase64",
-            PROXY_LEGACY_MAX_REQUEST_BODY_BYTES)
+            PROXY_MAX_STORED_REQUEST_BODY_BYTES)
         : new Uint8Array(0);
       contentType = validateProxyTextRequest(row.method, headers, bodyBytes);
     } catch (err) {
@@ -6218,241 +5773,7 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   });
 }
 
-const PROXY_RB_ERROR_CODES = new Set([
-  "connect_timeout", "connect_refused", "tls_error", "http_error",
-  "response_too_large", "rb_error",
-]);
-
-/**
- * Resultado da RB em chunks sequenciais: chunk 0 traz status e
- * headers (Set-Cookie vai para a jar na hora), os demais só corpo;
- * final=true fecha. Retry do mesmo chunk é idempotente, chunk fora
- * de ordem devolve o esperado, attempt antigo é recusado.
- * Alternativa: {attempt, error:{code, message}} fecha como falha.
- */
-async function handleMikrotikProxyResult(request, env, db, requestId) {
-  const auth = await requireScope(request, db, "mikrotik");
-  memoryRateLimit(`router-proxy-rb-result:${auth.tokenId}`, 900, 60);
-  const body = await readBody(request, 192 * 1024);
-  rejectUnknownFields(body,
-    ["attempt", "chunkIndex", "final", "status", "headers", "bodyBase64", "error"]);
-  const row = await one(db,
-    "SELECT * FROM router_proxy_requests WHERE id = ?", requestId);
-  if (!row) {
-    throw new HttpError(404, "request não encontrado", "request_nao_encontrado");
-  }
-  const session = await getProxySession(db, row.session_id);
-  if (!session) {
-    throw new HttpError(404, "sessão não encontrada", "sessao_nao_encontrada");
-  }
-  const attempt = body.attempt;
-  if (!Number.isInteger(attempt) || attempt < 1 || attempt > 3) {
-    throw new HttpError(400, "attempt deve ser o número da entrega", "attempt_invalido");
-  }
-  if (["done", "failed", "expired", "cancelled"].includes(row.status)) {
-    if (attempt === row.attempts) {
-      return json({
-        ok: true, already: true, id: row.id, status: row.status,
-        receivedBytes: row.received_bytes || 0,
-        chunksReceived: row.chunks_received || 0,
-        expectedChunkIndex: row.chunks_received || 0,
-      });
-    }
-    throw new HttpError(409, "request já terminou", "request_encerrado");
-  }
-  if (attempt !== row.attempts) {
-    throw new HttpError(409, "entrega antiga; ignora este resultado",
-      "tentativa_antiga");
-  }
-  if (row.status === "queued") {
-    throw new HttpError(409, "request ainda não foi entregue", "nao_entregue");
-  }
-  if (session.status === "closed") {
-    throw new HttpError(409, "sessão do proxy encerrada", "sessao_encerrada");
-  }
-  if (Date.now() > Date.parse(session.expires_at) + PROXY_LEASE_MS
-      || Date.parse(row.expires_at) <= Date.now()) {
-    await lazyExpireProxyRequest(db, row);
-    throw new HttpError(410, "sessão do proxy expirou", "sessao_expirada");
-  }
-  const now = nowIso();
-  const resultExpires = new Date(
-    Date.now() + PROXY_RESULT_GRACE_MS).toISOString();
-
-  if (body.error !== undefined) {
-    if (body.chunkIndex !== undefined || body.status !== undefined
-        || body.headers !== undefined || body.bodyBase64 !== undefined
-        || !body.error || typeof body.error !== "object"
-        || Array.isArray(body.error)) {
-      throw new HttpError(400,
-        "error deve vir sozinho: {attempt, error:{code, message}}", "error_invalido");
-    }
-    rejectUnknownFields(body.error, ["code", "message"]);
-    const code = PROXY_RB_ERROR_CODES.has(body.error.code)
-      ? body.error.code : "rb_error";
-    const message = scrubProxyText(
-      typeof body.error.message === "string" ? body.error.message : code,
-      session) || code;
-    await runBatch(db, [
-      stmt(db,
-        "DELETE FROM router_proxy_response_chunks WHERE request_id = ?", row.id),
-      stmt(db,
-        `UPDATE router_proxy_requests
-            SET status = 'failed', error_code = ?, error_message = ?,
-                request_headers_json = NULL, request_body_base64 = NULL,
-                lease_until = NULL, completed_at = ?, result_expires_at = ?
-          WHERE id = ? AND status IN ('delivered', 'receiving')`,
-        code, message, now, resultExpires, row.id),
-    ]);
-    return json({
-      ok: true, id: row.id, status: "failed",
-      receivedBytes: row.received_bytes || 0,
-      chunksReceived: row.chunks_received || 0,
-      expectedChunkIndex: row.chunks_received || 0,
-    });
-  }
-
-  const chunkIndex = body.chunkIndex;
-  if (!Number.isInteger(chunkIndex) || chunkIndex < 0
-      || chunkIndex >= PROXY_MAX_CHUNKS) {
-    throw new HttpError(400,
-      `chunkIndex deve ser de 0 a ${PROXY_MAX_CHUNKS - 1}`, "chunk_invalido");
-  }
-  if (typeof body.final !== "boolean") {
-    throw new HttpError(400, "final deve ser true/false", "chunk_invalido");
-  }
-  const chunkBytes = decodeBase64Strict(
-    body.bodyBase64, "bodyBase64", PROXY_LEGACY_MAX_CHUNK_BYTES);
-
-  if (chunkIndex < row.chunks_received) {
-    const stored = await one(db,
-      `SELECT data_base64 FROM router_proxy_response_chunks
-        WHERE request_id = ? AND chunk_index = ?`, row.id, chunkIndex);
-    if (!stored || stored.data_base64 !== encodeBase64(chunkBytes)) {
-      throw new HttpError(409, "chunk repetido com corpo diferente",
-        "chunk_conflitante");
-    }
-    if (!(body.final && chunkIndex === row.chunks_received - 1
-        && row.status === "receiving")) {
-      return json({
-        ok: true, already: true, id: row.id, status: row.status,
-        receivedBytes: row.received_bytes || 0,
-        chunksReceived: row.chunks_received || 0,
-        expectedChunkIndex: row.chunks_received || 0,
-      });
-    }
-    // Retry do chunk final depois de queda entre gravar o chunk e
-    // fechar o request: só fecha, sem contar o corpo de novo.
-    await run(db,
-      `UPDATE router_proxy_requests
-          SET status = 'done', request_headers_json = NULL,
-              request_body_base64 = NULL, lease_until = NULL,
-              completed_at = ?, result_expires_at = ?
-        WHERE id = ? AND status = 'receiving'`,
-      now, resultExpires, row.id);
-    return json({
-      ok: true, already: true, id: row.id, status: "done",
-      receivedBytes: row.received_bytes || 0,
-      chunksReceived: row.chunks_received || 0,
-      expectedChunkIndex: row.chunks_received || 0,
-    });
-  }
-  if (chunkIndex > row.chunks_received) {
-    throw new HttpError(409,
-      `chunk fora de ordem; esperado ${row.chunks_received}`,
-      "chunk_fora_de_ordem");
-  }
-
-  const writes = [];
-  let responseStatus = row.response_status;
-  let responseHeadersJson = row.response_headers_json;
-  let responseContentLength = row.response_content_length;
-  let redirectJson = row.redirect_json;
-  let redirectBlocked = row.redirect_blocked || 0;
-  if (chunkIndex === 0) {
-    if (!Number.isInteger(body.status) || body.status < 200 || body.status > 599) {
-      throw new HttpError(400,
-        "status do roteador deve ser de 200 a 599 no chunk 0", "status_invalido");
-    }
-    const rawHeaders = validateProxyHeaders(body.headers, "response");
-    const processed = processProxyResponseHeaders(session, row, rawHeaders);
-    responseStatus = body.status;
-    responseHeadersJson = JSON.stringify(processed.headers);
-    responseContentLength = processed.originalContentLength;
-    redirectJson = processed.redirect
-      ? JSON.stringify(processed.redirect) : null;
-    redirectBlocked = processed.redirectBlocked ? 1 : 0;
-    writes.push(...await proxyCookieWrites(
-      db, session, row, processed.setCookies));
-  } else if (body.status !== undefined || body.headers !== undefined) {
-    throw new HttpError(400,
-      "status/headers só vão no chunk 0", "chunk_invalido");
-  }
-
-  const receivedBytes = (row.received_bytes || 0) + chunkBytes.length;
-  if (receivedBytes > PROXY_LEGACY_MAX_RESPONSE_BODY_BYTES) {
-    await runBatch(db, [
-      stmt(db,
-        "DELETE FROM router_proxy_response_chunks WHERE request_id = ?", row.id),
-      stmt(db,
-        `UPDATE router_proxy_requests
-            SET status = 'failed', error_code = 'response_too_large',
-                error_message = 'resposta do roteador grande demais',
-                request_headers_json = NULL, request_body_base64 = NULL,
-                lease_until = NULL, completed_at = ?, result_expires_at = ?
-          WHERE id = ?`,
-        now, resultExpires, row.id),
-    ]);
-    throw new HttpError(413,
-      "resposta do roteador grande demais", "response_too_large");
-  }
-
-  const chunksReceived = row.chunks_received + 1;
-  const status = body.final ? "done" : "receiving";
-  writes.push(stmt(db,
-    `INSERT INTO router_proxy_response_chunks
-       (request_id, chunk_index, data_base64, byte_length, created_at)
-     VALUES (?, ?, ?, ?, ?)`,
-    row.id, chunkIndex, encodeBase64(chunkBytes), chunkBytes.length, now));
-  writes.push(stmt(db,
-    `UPDATE router_proxy_requests
-        SET status = ?, response_status = ?, response_headers_json = ?,
-            response_content_length = ?, redirect_json = ?,
-            redirect_blocked = ?, received_bytes = ?, chunks_received = ?,
-            lease_until = ?,
-            request_headers_json = CASE WHEN ? THEN NULL
-                                        ELSE request_headers_json END,
-            request_body_base64 = CASE WHEN ? THEN NULL
-                                       ELSE request_body_base64 END,
-            completed_at = ?, result_expires_at = ?
-      WHERE id = ? AND status IN ('delivered', 'receiving')
-        AND chunks_received = ?`,
-    status, responseStatus, responseHeadersJson, responseContentLength,
-    redirectJson, redirectBlocked, receivedBytes, chunksReceived,
-    body.final ? null
-      : new Date(Date.now() + PROXY_LEASE_MS).toISOString(),
-    body.final ? 1 : 0, body.final ? 1 : 0,
-    body.final ? now : null, body.final ? resultExpires : null,
-    row.id, row.chunks_received));
-  const results = await runBatch(db, writes);
-  const updated = results[results.length - 1];
-  if (!updated.meta || updated.meta.changes === 0) {
-    throw new HttpError(409, "chunk fora de ordem; tenta de novo",
-      "chunk_fora_de_ordem");
-  }
-  return json({
-    ok: true, id: row.id, status,
-    receivedBytes, chunksReceived,
-    expectedChunkIndex: chunksReceived,
-  });
-}
-
-// ---------------------------------------------------------------------- VPN
-// Acesso remoto IKEv2: uma identidade + PSK forte por aparelho pareado.
-// A PSK nasce aqui, fica criptografada no D1 (AES-GCM) e só sai por HTTPS
-// para o próprio aparelho e para o PC do Socram (admin, arquivo .rsc).
-const VPN_CLIENT_NETWORK = "10.20.20.0/24";
-
+// ---------------------------------------------------------- base64url
 function b64url(bytes) {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
@@ -6462,351 +5783,7 @@ function b64urlDecode(text) {
   const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
-async function vpnKey(env) {
-  // Chave dedicada (secret VPN_PSK_KEY, base64 de 32 bytes) é o caminho
-  // certo; sem ela, deriva do ADMIN_TOKEN para não travar a implantação.
-  // Trocar o ADMIN_TOKEN sem VPN_PSK_KEY invalida as PSKs guardadas
-  // (aí é só revogar e ativar de novo em cada aparelho).
-  let raw;
-  if (env.VPN_PSK_KEY) {
-    try { raw = b64urlDecode(env.VPN_PSK_KEY.trim()); } catch { raw = null; }
-    if (!raw || raw.length !== 32) throw new HttpError(503, "VPN_PSK_KEY inválida");
-  } else if (env.ADMIN_TOKEN) {
-    raw = new Uint8Array(await crypto.subtle.digest(
-      "SHA-256", new TextEncoder().encode("husky-vpn-psk:" + env.ADMIN_TOKEN)));
-  } else {
-    throw new HttpError(503, "VPN não configurada no servidor");
-  }
-  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-}
-async function encryptPsk(env, psk) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cipher = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv }, await vpnKey(env), new TextEncoder().encode(psk));
-  return b64url(iv) + "." + b64url(new Uint8Array(cipher));
-}
-async function decryptPsk(env, stored) {
-  const [ivText, cipherText] = String(stored || "").split(".");
-  if (!ivText || !cipherText) throw new HttpError(500, "perfil VPN ilegível");
-  try {
-    const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: b64urlDecode(ivText) }, await vpnKey(env), b64urlDecode(cipherText));
-    return new TextDecoder().decode(plain);
-  } catch {
-    throw new HttpError(500, "perfil VPN ilegível; revogue e ative de novo");
-  }
-}
-function randomPsk() {
-  return b64url(crypto.getRandomValues(new Uint8Array(36))); // 48 caracteres
-}
-async function vpnServerHost(db) {
-  const row = await one(db, "SELECT value FROM settings WHERE key = 'vpn_server_host'");
-  return row && row.value ? row.value : null;
-}
 
-// Rede Husky: o heartbeat autenticado da MikroTik guarda só o HASH do
-// IP público de saída dela (nunca o IP puro, nunca exposto ao app).
-// Se o celular pede o perfil VPN saindo pelo mesmo IP, ele já está na
-// rede da Husky e o app bloqueia o botão de ligar a VPN no Wi-Fi.
-// Heartbeat velho (>20 min) não confirma nada: sem certeza, sem bloqueio.
-const MIKROTIK_PUBLIC_IP_HASH_KEY = "mikrotik_public_ip_hash";
-const MIKROTIK_PUBLIC_IP_AT_KEY = "mikrotik_public_ip_at";
-const MIKROTIK_PUBLIC_IP_FRESH_MS = 20 * 60 * 1000;
-
-/**
- * HMAC do IP público com segredo do servidor: hash puro de IPv4 seria
- * reversível por força bruta se o banco vazasse. Sem segredo, não
- * guarda nada e o bloqueio simplesmente não confirma (sem bloqueio).
- */
-async function publicIpHash(env, ip) {
-  const secret = env.VPN_PSK_KEY || env.ADMIN_TOKEN;
-  if (!secret || !ip || ip === "unknown") return null;
-  const key = await crypto.subtle.importKey(
-    "raw", new TextEncoder().encode("husky-public-ip:" + secret),
-    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign(
-    "HMAC", key, new TextEncoder().encode(ip));
-  return b64url(new Uint8Array(sig));
-}
-
-async function rememberMikrotikPublicIp(env, request, db) {
-  const hash = await publicIpHash(env, clientIp(request));
-  if (!hash) return;
-  const rows = await all(db,
-    "SELECT key, value FROM settings WHERE key IN (?, ?)",
-    MIKROTIK_PUBLIC_IP_HASH_KEY, MIKROTIK_PUBLIC_IP_AT_KEY);
-  const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
-  const seenMs = Date.parse(values[MIKROTIK_PUBLIC_IP_AT_KEY] || "");
-  // Heartbeat é a cada 1 min: só regrava se o IP mudou ou o carimbo
-  // está velho (a janela de confirmação é de 20 min).
-  if (values[MIKROTIK_PUBLIC_IP_HASH_KEY] === hash
-      && Number.isFinite(seenMs) && Date.now() - seenMs < 15 * 60 * 1000) {
-    return;
-  }
-  const now = nowIso();
-  await runBatch(db, [
-    stmt(db,
-      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-         updated_at = excluded.updated_at`,
-      MIKROTIK_PUBLIC_IP_HASH_KEY, hash, now),
-    stmt(db,
-      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-         updated_at = excluded.updated_at`,
-      MIKROTIK_PUBLIC_IP_AT_KEY, now, now),
-  ]);
-}
-
-async function requestOnHuskyNetwork(env, request, db) {
-  const hash = await publicIpHash(env, clientIp(request));
-  if (!hash) return false;
-  const rows = await all(db,
-    "SELECT key, value FROM settings WHERE key IN (?, ?)",
-    MIKROTIK_PUBLIC_IP_HASH_KEY, MIKROTIK_PUBLIC_IP_AT_KEY);
-  const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
-  const seenAt = Date.parse(values[MIKROTIK_PUBLIC_IP_AT_KEY] || "");
-  if (!values[MIKROTIK_PUBLIC_IP_HASH_KEY] || !Number.isFinite(seenAt)
-      || Date.now() - seenAt > MIKROTIK_PUBLIC_IP_FRESH_MS) {
-    return false;
-  }
-  return timingSafeEqual(hash, values[MIKROTIK_PUBLIC_IP_HASH_KEY]);
-}
-const HOST_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i;
-
-
-// Fila automática da VPN: o servidor só enfileira intenção (identidade +
-// aparelho), sem PSK no banco. A MikroTik busca em até 30s, instala a
-// base IKEv2 + identidade e confirma pelo resultado do comando.
-async function enqueueVpnCommand(db, type, vpnRow, host) {
-  if (!vpnRow || !vpnRow.identity) return null;
-  const opposite = type === "vpn_provision" ? "vpn_revoke" : "vpn_provision";
-  await run(db,
-    `UPDATE commands SET status = 'failed', message = 'substituido por comando VPN mais novo',
-       payload_json = NULL, lease_until = NULL, completed_at = ?
-      WHERE type = ? AND username = ? AND status IN ('pending', 'delivered')`,
-    nowIso(), opposite, vpnRow.identity);
-  const duplicate = await one(db,
-    `SELECT id FROM commands
-      WHERE type = ? AND username = ? AND status IN ('pending', 'delivered')`,
-    type, vpnRow.identity);
-  if (duplicate) return duplicate.id;
-  const id = crypto.randomUUID();
-  try {
-    await run(db,
-      `INSERT INTO commands
-         (id, type, username, client_id, target_device_id, status,
-          payload_json, created_by_device_id, created_at)
-       VALUES (?, ?, ?, NULL, ?, 'pending', ?, NULL, ?)`,
-      id, type, vpnRow.identity, vpnRow.device_id,
-      JSON.stringify({ deviceId: vpnRow.device_id, identity: vpnRow.identity, serverHost: host || null }),
-      nowIso());
-  } catch (err) {
-    if (String(err?.message || "").includes("UNIQUE constraint")) {
-      const existing = await one(db,
-        `SELECT id FROM commands
-          WHERE type = ? AND username = ? AND status IN ('pending', 'delivered')`,
-        type, vpnRow.identity);
-      if (existing) return existing.id;
-    }
-    throw err;
-  }
-  await audit(db, "server", "vpn_command_queued", { type, identity: vpnRow.identity, commandId: id });
-  return id;
-}
-
-async function queuePendingVpnDevices(db) {
-  const host = await vpnServerHost(db);
-  if (!host) return 0;
-  // Pendentes sem comando ativo e sem falha recente, numa consulta só
-  // (isto roda a cada heartbeat). Se a MikroTik antiga recusou o
-  // comando, tenta de novo no máximo a cada 10 min; depois do import
-  // único do husky-tudo novo, a próxima tentativa libera sozinha.
-  const retryAfter = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-  const rows = await all(
-    db,
-    `SELECT v.* FROM vpn_devices v
-      WHERE v.status = 'pending'
-        AND NOT EXISTS (
-          SELECT 1 FROM commands c
-           WHERE c.type = 'vpn_provision' AND c.username = v.identity
-             AND c.status IN ('pending', 'delivered'))
-        AND NOT EXISTS (
-          SELECT 1 FROM commands c
-           WHERE c.type = 'vpn_provision' AND c.username = v.identity
-             AND c.status = 'failed' AND c.completed_at > ?)
-      ORDER BY v.created_at`,
-    retryAfter);
-  let queued = 0;
-  for (const row of rows) {
-    await enqueueVpnCommand(db, "vpn_provision", row, host);
-    queued++;
-  }
-  return queued;
-}
-
-async function setVpnServerHost(db, host, actor) {
-  const previousHost = await vpnServerHost(db);
-  if (previousHost !== host) {
-    await run(db,
-      `INSERT INTO settings (key, value, updated_at) VALUES ('vpn_server_host', ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-      host, nowIso());
-    if (previousHost) {
-      await run(db,
-        "UPDATE vpn_devices SET status = 'pending', updated_at = ? WHERE status = 'ready'",
-        nowIso());
-    }
-    await audit(db, actor, "vpn_config", { serverHost: host });
-  }
-  await queuePendingVpnDevices(db);
-  return host;
-}
-
-async function handleVpnConfig(request, env, db) {
-  await requireAdmin(request, env);
-  const body = await readBody(request);
-  const host = reqString(body.serverHost, "serverHost", 253).toLowerCase();
-  if (!HOST_RE.test(host)) throw new HttpError(400, "serverHost inválido (use o DDNS da MikroTik)");
-  await setVpnServerHost(db, host, "admin");
-  return json({ ok: true, serverHost: host, automatic: true });
-}
-
-async function handleAppAdminVpnConfig(request, env, db) {
-  const auth = await requireAdminDevice(request, db);
-  const body = await readBody(request);
-  const host = reqString(body.serverHost, "serverHost", 253).toLowerCase();
-  if (!HOST_RE.test(host)) throw new HttpError(400, "serverHost inválido (use o DDNS da MikroTik)");
-  await setVpnServerHost(db, host, `device:${auth.deviceId}`);
-  return json({ ok: true, serverHost: host, automatic: true });
-}
-
-// Registra o aparelho para a VPN (identidade + PSK) se ainda não existir.
-// Chamado no pareamento e quando o app abre já pareado: o pai não precisa
-// tocar em Ligar antes da liberação na MikroTik.
-async function ensureVpnDevice(env, db, deviceId, role) {
-  let row = await one(db, "SELECT * FROM vpn_devices WHERE device_id = ?", deviceId);
-  if (!row || row.status === "revoked") {
-    const identity = `husky-${role || "device"}-${deviceId.replace(/-/g, "").slice(0, 8)}`;
-    const pskCipher = await encryptPsk(env, randomPsk());
-    const now = nowIso();
-    // Reivindica a criação/reativação: duas chamadas simultâneas não
-    // podem gerar duas PSKs e devolver a que perdeu a corrida (perfil
-    // que nunca conecta). Quem perde relê a linha vencedora.
-    const claimed = row
-      ? await run(db,
-        `UPDATE vpn_devices
-            SET identity = ?, psk_cipher = ?, status = 'pending',
-                updated_at = ?, imported_at = NULL, revoked_at = NULL
-          WHERE device_id = ? AND status = 'revoked'
-            AND psk_cipher = ?`,
-        identity, pskCipher, now, deviceId, row.psk_cipher)
-      : await run(db,
-        `INSERT OR IGNORE INTO vpn_devices
-           (device_id, identity, psk_cipher, status, created_at, updated_at)
-         VALUES (?, ?, ?, 'pending', ?, ?)`,
-        deviceId, identity, pskCipher, now, now);
-    row = await one(db, "SELECT * FROM vpn_devices WHERE device_id = ?", deviceId);
-    if (claimed.meta && claimed.meta.changes === 1) {
-      await audit(db, `device:${deviceId}`, "vpn_profile_created", { identity });
-    }
-  }
-  if (row && row.status === "pending") await queuePendingVpnDevices(db);
-  return row;
-}
-
-async function handleVpnProfile(request, env, db) {
-  const auth = await requireScope(request, db, "device");
-  await readBody(request);
-  await rateLimit(db, `vpn:${auth.deviceId}`, 30, 3600);
-  // Registra mesmo sem DDNS configurado. Quando a MikroTik informar o
-  // DDNS no heartbeat, o servidor enfileira a liberação sozinho.
-  const row = await ensureVpnDevice(env, db, auth.deviceId, auth.role);
-  const host = await vpnServerHost(db);
-  // true só com certeza: mesmo IP público de saída da MikroTik agora.
-  const onHuskyNetwork = await requestOnHuskyNetwork(env, request, db);
-  if (!host) {
-    return json({
-      status: "not_configured", registered: true,
-      clientNetwork: VPN_CLIENT_NETWORK, onHuskyNetwork,
-    });
-  }
-  return json({
-    status: row.status, // pending = MikroTik liberando automaticamente
-    automatic: true,
-    registered: true,
-    server: host,
-    identity: row.identity,
-    psk: await decryptPsk(env, row.psk_cipher),
-    clientNetwork: VPN_CLIENT_NETWORK,
-    onHuskyNetwork,
-  });
-}
-
-function rscQuote(value) {
-  return '"' + String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
-}
-
-async function handleVpnIdentities(request, env, db) {
-  await requireAdmin(request, env);
-  const host = await vpnServerHost(db);
-  if (!host) throw new HttpError(409, "defina o DDNS antes (vpn-config)");
-  const rows = await all(db,
-    "SELECT * FROM vpn_devices WHERE status != 'revoked' ORDER BY created_at");
-  const lines = [
-    "# Husky VPN - identidades dos aparelhos (gerado pelo servidor).",
-    "# Contem segredo: importe no WinBox e apague este arquivo depois.",
-    "# RouterOS 6.49.5. Exige husky-vpn-install.rsc ja importado.",
-    ':foreach id in=[/ip ipsec identity find where comment~"husky-vpn:"] do={ /ip ipsec identity remove $id }',
-  ];
-  for (const row of rows) {
-    const psk = await decryptPsk(env, row.psk_cipher);
-    lines.push(
-      "/ip ipsec identity add peer=" + rscQuote("husky-vpn-peer") +
-      " auth-method=pre-shared-key secret=" + rscQuote(psk) +
-      " my-id=" + rscQuote("fqdn:" + host) +
-      " remote-id=" + rscQuote("key-id:" + row.identity) +
-      " match-by=remote-id mode-config=" + rscQuote("husky-vpn-conf") +
-      " policy-template-group=" + rscQuote("husky-vpn-group") +
-      " generate-policy=port-strict comment=" + rscQuote("husky-vpn:" + row.identity));
-  }
-  lines.push(':put "husky-vpn: ' + rows.length + ' identidade(s) importada(s)."');
-  await audit(db, "admin", "vpn_identities_exported", { count: rows.length });
-  return new Response(lines.join("\n") + "\n", {
-    headers: { ...SECURITY_HEADERS, "content-type": "text/plain; charset=utf-8" },
-  });
-}
-
-async function handleVpnImported(request, env, db) {
-  await requireAdmin(request, env);
-  await readBody(request);
-  const now = nowIso();
-  const res = await run(db,
-    "UPDATE vpn_devices SET status = 'ready', imported_at = ?, updated_at = ? WHERE status = 'pending'",
-    now, now);
-  await audit(db, "admin", "vpn_imported", { count: res.meta?.changes ?? 0 });
-  return json({ ok: true, ready: res.meta?.changes ?? 0 });
-}
-
-async function handleVpnRevoke(request, env, db, deviceId) {
-  await requireAdmin(request, env);
-  const now = nowIso();
-  const res = await run(db,
-    "UPDATE vpn_devices SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE device_id = ? AND status != 'revoked'",
-    now, now, deviceId);
-  if (!res.meta || res.meta.changes === 0) throw new HttpError(404, "aparelho VPN não encontrado");
-  const vpn = await one(db, "SELECT * FROM vpn_devices WHERE device_id = ?", deviceId);
-  if (vpn) await enqueueVpnCommand(db, "vpn_revoke", vpn, await vpnServerHost(db));
-  await audit(db, "admin", "vpn_revoked", { deviceId });
-  return json({ ok: true, revoked: true, automatic: true });
-}
-
-
-// ------------------------------------------------------- gerador web seguro
-// Página simples para o Socram gerar código pelo celular, sem PC e sem
-// expor ADMIN_TOKEN no navegador. Login web só do admin (ceohuskyisp).
-// Senha temporária abre sessão restrita só para troca obrigatória; depois
-// da troca ela é invalidada e nasce sessão completa nova.
 const WEB_SESSION_COOKIE = "husky_web";
 const WEB_SESSION_SECONDS = 60 * 60;
 
@@ -6938,18 +5915,6 @@ async function handleWebLogout() {
   const response = json({ ok: true });
   response.headers.set("set-cookie", webCookie("", 0));
   return response;
-}
-
-async function handleWebPairingCode(request, env, db) {
-  const session = await verifyWebSession(request, env, db);
-  if (!session) throw new HttpError(401, "não autorizado");
-  if (session.scope !== "full") {
-    throw new HttpError(403, "troque a senha temporária antes de gerar código");
-  }
-  await requireWebCsrf(request, env, session);
-  await rateLimit(db, `web-code:ip:${clientIp(request)}`, 30, 3600);
-  const body = await readBody(request);
-  return createPairingCode(db, body, "web");
 }
 
 async function handleWebFatherPasswordReset(request, env, db) {
@@ -7237,14 +6202,9 @@ function handleCodeLoginDisabled() {
 // -------------------------------------------------------------------- rotas
 
 const ROUTES = [
-  ["GET", /^\/v1\/health$/, async (req, env, db) => {
-    // Health é o termômetro do atualizador: consulta secundária da
-    // VPN falhar não pode derrubar a resposta nem esconder a versão.
-    let vpnConfigured = false;
-    try { vpnConfigured = !!(await vpnServerHost(db)); } catch { /* segue leve */ }
-    return json({ ok: true, serverTime: nowIso(),
-      serverVersion: SERVER_VERSION, vpnConfigured });
-  }],
+  ["GET", /^\/v1\/health$/, async () => json({
+    ok: true, serverTime: nowIso(), serverVersion: SERVER_VERSION,
+  })],
   ["POST", /^\/v1\/admin\/pairing-codes$/, () => handleCodeLoginDisabled()],
   ["POST", /^\/v1\/app\/pairing-codes$/, () => handleCodeLoginDisabled()],
   // Código desativado: login só usuário e senha.
@@ -7290,13 +6250,6 @@ const ROUTES = [
   ["POST", /^\/v1\/app\/device-checks\/all$/, (req, env, db) => handleCheckAllDevices(req, env, db)],
   ["GET", /^\/v1\/app\/commands\/status$/, (req, env, db) => handleAppCommandStatus(req, env, db)],
   ["POST", /^\/v1\/app\/fcm-token$/, (req, env, db) => handleFcmToken(req, env, db)],
-  ["POST", /^\/v1\/app\/vpn-profile$/, (req, env, db) => handleVpnProfile(req, env, db)],
-  ["POST", /^\/v1\/admin\/vpn-config$/, (req, env, db) => handleVpnConfig(req, env, db)],
-  ["POST", /^\/v1\/app\/admin\/vpn-config$/, (req, env, db) => handleAppAdminVpnConfig(req, env, db)],
-  ["GET", /^\/v1\/admin\/vpn-identities\.rsc$/, (req, env, db) => handleVpnIdentities(req, env, db)],
-  ["POST", /^\/v1\/admin\/vpn-imported$/, (req, env, db) => handleVpnImported(req, env, db)],
-  ["DELETE", /^\/v1\/admin\/vpn-devices\/([^/]+)$/,
-    (req, env, db, ctx, m) => handleVpnRevoke(req, env, db, safeDecode(m[1]))],
   ["GET", /^\/v1\/app\/export$/, (req, env, db) => handleExport(req, env, db)],
   ["POST", /^\/v1\/app\/router-proxy\/sessions$/,
     (req, env, db) => handleCreateProxySession(req, env, db)],
@@ -7324,11 +6277,6 @@ const ROUTES = [
     (req, env, db) => handleMikrotikProxyNextRsc(req, env, db)],
   ["POST", /^\/v1\/mikrotik\/router-proxy\/requests\/([^/]+)\/result-raw$/,
     (req, env, db, ctx, m) => handleMikrotikProxyResultRaw(req, env, db, safeDecode(m[1]))],
-  // Legado JSON/base64/chunks: a RB real não usa, fica por compatibilidade.
-  ["GET", /^\/v1\/mikrotik\/router-proxy\/poll$/,
-    (req, env, db) => handleMikrotikProxyPoll(req, env, db)],
-  ["POST", /^\/v1\/mikrotik\/router-proxy\/requests\/([^/]+)\/result$/,
-    (req, env, db, ctx, m) => handleMikrotikProxyResult(req, env, db, safeDecode(m[1]))],
 ];
 
 export default {
