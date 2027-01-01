@@ -60,7 +60,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-14";
+const SERVER_VERSION = "sync-leve-15";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -843,32 +843,40 @@ function deviceCheck(c, status, nowMs = Date.now()) {
 }
 
 /** Monta a lista de clientes no formato do /v1/app/sync (com uso e pagamento). */
-async function serializeClients(db) {
-  const clients = await all(db, "SELECT * FROM clients ORDER BY name COLLATE NOCASE, username");
+async function serializeClients(db, onlyId = null) {
   const today = todaySaoPaulo();
   const month = today.slice(0, 7);
   const weekStart = addDays(today, -6);
   const since = weekStart < `${month}-01` ? weekStart : `${month}-01`;
 
-  const usageRows = await all(
-    db, "SELECT username, date, bytes FROM daily_usage WHERE date >= ?", since,
-  );
+  // sync-leve-15: 3 consultas independentes em paralelo e, quando
+  // e um cliente so (ficha/edicao), nao carrega a base inteira.
+  const [clients, usageRows, paymentRows] = await Promise.all([
+    onlyId
+      ? all(db, "SELECT * FROM clients WHERE id = ?", onlyId)
+      : all(db, "SELECT * FROM clients ORDER BY name COLLATE NOCASE, username"),
+    onlyId
+      ? all(db,
+          `SELECT username, date, bytes FROM daily_usage
+            WHERE date >= ? AND username =
+              (SELECT username FROM clients WHERE id = ?)`, since, onlyId)
+      : all(db,
+          "SELECT username, date, bytes FROM daily_usage WHERE date >= ?",
+          since),
+    all(db,
+      `SELECT p.client_id, p.month, p.method, p.paid_at
+         FROM payments p
+        WHERE p.paid = 1 ${onlyId ? "AND p.client_id = ?" : ""}
+          AND p.month = (SELECT MAX(p2.month) FROM payments p2
+                          WHERE p2.client_id = p.client_id AND p2.paid = 1)`,
+      ...(onlyId ? [onlyId] : [])),
+  ]);
   const usageByUser = new Map();
   for (const r of usageRows) {
     if (!usageByUser.has(r.username)) usageByUser.set(r.username, new Map());
     usageByUser.get(r.username).set(r.date, r.bytes);
   }
 
-  // Só o pagamento mais recente de cada cliente (a tabela cresce todo
-  // mês; carregar o histórico inteiro a cada sync é desperdício).
-  const paymentRows = await all(
-    db,
-    `SELECT p.client_id, p.month, p.method, p.paid_at
-       FROM payments p
-      WHERE p.paid = 1
-        AND p.month = (SELECT MAX(p2.month) FROM payments p2
-                        WHERE p2.client_id = p.client_id AND p2.paid = 1)`,
-  );
   const lastPaidByClient = new Map();
   for (const r of paymentRows) {
     if (!lastPaidByClient.has(r.client_id)) lastPaidByClient.set(r.client_id, r);
@@ -929,7 +937,7 @@ async function serializeClients(db) {
 }
 
 async function serializeClient(db, id) {
-  const list = await serializeClients(db);
+  const list = await serializeClients(db, id);
   return list.find((c) => c.id === id) || null;
 }
 
@@ -3794,7 +3802,7 @@ function validateProxyTarget(body, defaults = {}) {
 }
 
 /**
- * Porta da sessao (sync-leve-14): o app manda a porta explicita,
+ * Porta da sessao (sync-leve-15): o app manda a porta explicita,
  * mas nao diz se foi toque do Socram ou troca automatica depois de
  * pagina branca. Regra segura: 80 sempre; 8080/443 so quando o
  * teste do aparelho (check_client) provou aquela porta neste IP
@@ -4653,6 +4661,81 @@ function rewriteProxyBodyBytes(bytes, session, requestRow, headers) {
     text = text.replace(
       /(<base\b[^>]*\bhref\s*=\s*["'])(https:\/\/husky-proxy\.invalid\/[^"'\s?#]*[^"'\s?#\/])(["'])/gi,
       (m, pre, value, quote) => `${pre}${value}/${quote}`);
+    // Caminho relativo PELADO (src="js/app.js", action="cgi-bin/luci",
+    // href="login.html"): sem reescrever, resolve contra a URL da
+    // WebView e pode cair fora do prefixo /porta/scheme, o JS do
+    // login nao carrega e o botao Log in nao faz nada (TP-Link real).
+    const bareOk = (value) => !/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(value)
+      && (value.includes("/") || /\.[A-Za-z0-9]{2,5}(?:[?#]|$)/.test(value)
+        || /^(?:cgi-bin|luci|login|index|main|home)\b/i.test(value));
+    text = text.replace(
+      /(\b(?:href|src|action|formaction|poster|background)\s*=\s*")([^"\s]+)(")/gi,
+      (m, pre, value, quote) => bareOk(value) && !value.startsWith("/")
+        && !value.startsWith(".") ? pre + normalize(value) + quote : m);
+    text = text.replace(
+      /(\b(?:href|src|action|formaction|poster|background)\s*=\s*')([^'\s]+)(')/gi,
+      (m, pre, value, quote) => bareOk(value) && !value.startsWith("/")
+        && !value.startsWith(".") ? pre + normalize(value) + quote : m);
+    // Menu tres tracinhos Husky (aprovado pelo Socram): canto
+    // superior direito, recarregar + porta 80/8080/443, padrao 80,
+    // porta so muda tocando. CSS puro (checkbox), sem JS pra nao
+    // brigar com CSP/script da pagina do roteador. Fecha tocando fora.
+    if (!text.includes("husky-menu-toggle")
+        && !(requestRow.path || "").startsWith("/__husky_porta/")
+        && /<body[\s>]/i.test(text)) {
+      const reloadUrl = proxyBase + (requestRow.path || "/")
+        + (requestRow.query ? `?${requestRow.query}` : "");
+      const portLink = (port) => `<a class="husky-menu-item${requestRow.port === port ? " husky-menu-on" : ""}" href="${proxyBase}/__husky_porta/${port}">Porta ${port}${requestRow.port === port ? " &#10003;" : ""}</a>`;
+      const menu = `<style>
+#husky-menu-toggle{display:none!important}
+.husky-menu-btn{position:fixed!important;top:10px!important;right:10px!important;z-index:2147483647!important;width:44px!important;height:44px!important;border-radius:14px!important;background:linear-gradient(145deg,#071a33,#12325e)!important;color:#fff!important;font:700 26px/44px system-ui,sans-serif!important;text-align:center!important;box-shadow:0 8px 24px rgba(0,0,0,.38)!important;cursor:pointer!important;-webkit-tap-highlight-color:transparent!important}
+.husky-menu-back{position:fixed!important;inset:0!important;z-index:2147483646!important;display:none!important;background:transparent!important}
+.husky-menu{position:fixed!important;top:62px!important;right:10px!important;z-index:2147483647!important;width:210px!important;display:none!important;border-radius:16px!important;padding:8px!important;background:#0b2142!important;color:#fff!important;box-shadow:0 16px 40px rgba(0,0,0,.45)!important;font:600 16px/1.35 system-ui,sans-serif!important}
+.husky-menu-item{display:block!important;padding:12px!important;border-radius:10px!important;color:#fff!important;text-decoration:none!important}
+.husky-menu-item:active{background:rgba(34,211,238,.28)!important}
+.husky-menu-on{background:rgba(34,211,238,.22)!important}
+.husky-menu-sep{height:1px!important;background:rgba(255,255,255,.18)!important;margin:4px!important}
+#husky-menu-toggle:checked~.husky-menu-back{display:block!important}
+#husky-menu-toggle:checked~.husky-menu{display:block!important}
+</style><input type="checkbox" id="husky-menu-toggle"><label class="husky-menu-btn" for="husky-menu-toggle">&#8942;</label><label class="husky-menu-back" for="husky-menu-toggle"></label><nav class="husky-menu"><a class="husky-menu-item" href="${reloadUrl}">&#8635;&nbsp; Recarregar p&aacute;gina</a><div class="husky-menu-sep"></div>${portLink(80)}${portLink(8080)}${portLink(443)}</nav>`;
+      text = /<\/body\s*>/i.test(text)
+        ? text.replace(/<\/body\s*>/i, `${menu}</body>`)
+        : text + menu;
+    }
+  }
+  if (isCss || isHtml) {
+    // url(js/x.png) / @import "tema.css" pelados tambem.
+    text = text.replace(
+      /url\(\s*(["']?)([A-Za-z0-9_~%][A-Za-z0-9_~%./-]*(?:\?[^"')\s]*)?)\1\s*\)/gi,
+      (m, quote, value) => value.includes("/") || /\.[A-Za-z0-9]{2,5}(?:\?|$)/.test(value)
+        ? `url(${quote}${normalize(value)}${quote})` : m);
+    text = text.replace(
+      /@import\s+(["'])([A-Za-z0-9_~%][A-Za-z0-9_~%./-]*)\1/gi,
+      (m, quote, value) => `@import ${quote}${normalize(value)}${quote}`);
+  }
+  if (isJs || isHtml) {
+    // fetch("cgi-bin/luci") / $.post("login.cgi") pelados: login
+    // TP-Link/LuCI usa isso; sem reescrever escapa do proxy.
+    const bareJs = (value) => !/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(value)
+      && (value.includes("/") || /\.[A-Za-z0-9]{2,5}(?:[?#]|$)/.test(value));
+    const jsCall = (re) => {
+      text = text.replace(re, (m, pre, quote, value) =>
+        bareJs(value) && !value.startsWith("/") && !value.startsWith(".")
+          ? pre + quote + normalize(value) + quote : m);
+    };
+    jsCall(/(\b(?:fetch|window\.open)\s*\(\s*)(["'])([^"'\s]+)\2/gi);
+    jsCall(/(\$\.(?:ajax|get|post|getJSON|getScript|load)\s*\(\s*)(["'])([^"'\s]+)\2/gi);
+    jsCall(/(\burl\s*:\s*)(["'])([^"'\s]+)\2/gi);
+    text = text.replace(
+      /(\.open\s*\(\s*(["'])(?:GET|POST|PUT|DELETE|HEAD|PATCH)\2\s*,\s*)(["'])([^"'\s]+)\3/gi,
+      (m, pre, _mq, quote, value) => bareJs(value)
+        && !value.startsWith("/") && !value.startsWith(".")
+        ? pre + quote + normalize(value) + quote : m);
+    text = text.replace(
+      /((?:window\.)?location(?:\.href)?\s*=\s*|location\.(?:replace|assign)\s*\(\s*)(["'])([^"'\s]+)\2/gi,
+      (m, pre, quote, value) => bareJs(value)
+        && !value.startsWith("/") && !value.startsWith(".")
+        ? pre + quote + normalize(value) + quote : m);
   }
   const out = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0xff;
@@ -4940,7 +5023,7 @@ function proxyRequestView(row) {
     error: row.error_code
       ? { code: row.error_code, message: row.error_message || row.error_code }
       : null,
-    ...(inFlight ? { pollAfterMs: 200 } : {}),
+    ...(inFlight ? { pollAfterMs: 100 } : {}),
   };
 }
 
@@ -5145,6 +5228,64 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
     : chooseProxySessionPort(requestedTarget.port, reqClient);
   const path = validateProxyPath(body.path);
   const query = validateProxyQuery(body.query);
+  // Menu tres tracinhos: toque do Socram na porta. Intercepta aqui,
+  // NUNCA vai pra RB/roteador. Atualiza a sessao e devolve redirect
+  // pronto pra raiz na porta nova. Troca automatica do app nao usa
+  // este caminho e continua virando 80 (regra da criacao de sessao).
+  const menuPort = path.match(/^\/__husky_porta\/(80|8080|443)$/);
+  if (menuPort && method === "GET") {
+    const newPort = Number(menuPort[1]);
+    const newScheme = proxySchemeForPort(newPort);
+    const nowMs = Date.now();
+    const createdAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(Math.min(
+      nowMs + PROXY_REQUEST_TTL_MS,
+      Date.parse(session.expires_at) + PROXY_LEASE_MS)).toISOString();
+    const target = `https://husky-proxy.invalid/${newPort}/${newScheme}/`;
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">`
+      + `<meta http-equiv="refresh" content="0;url=${target}">`
+      + `<title>Husky</title></head><body>`
+      + `<script>location.replace(${JSON.stringify(target)});</script>`
+      + `</body></html>`;
+    const htmlBytes = new TextEncoder().encode(html);
+    const id = crypto.randomUUID();
+    await runBatch(db, [
+      stmt(db,
+        "UPDATE router_proxy_sessions SET port = ?, scheme = ?, last_used_at = ? WHERE id = ?",
+        newPort, newScheme, createdAt, session.id),
+      stmt(db,
+        `INSERT INTO router_proxy_requests
+           (id, session_id, seq, method, scheme, port, path, query,
+            request_headers_json, status, attempts, response_status,
+            response_headers_json, response_content_length,
+            received_bytes, chunks_received, created_at, completed_at,
+            expires_at, result_expires_at)
+         VALUES (?, ?,
+            (SELECT COALESCE(MAX(seq), 0) + 1 FROM router_proxy_requests
+              WHERE session_id = ?),
+            'GET', ?, ?, ?, '', NULL, 'done', 0, 200, ?, ?,
+            ?, 1, ?, ?, ?, ?)`,
+        id, session.id, session.id, newScheme, newPort, path,
+        JSON.stringify([
+          { name: "content-type", value: "text/html; charset=utf-8" },
+          { name: "cache-control", value: "no-store" },
+        ]),
+        htmlBytes.length, htmlBytes.length, createdAt, createdAt,
+        expiresAt,
+        new Date(nowMs + PROXY_RESULT_GRACE_MS).toISOString()),
+      stmt(db,
+        `INSERT INTO router_proxy_response_chunks
+           (request_id, chunk_index, data_base64, byte_length, created_at)
+         VALUES (?, 0, ?, ?, ?)`,
+        id, encodeBase64(htmlBytes), htmlBytes.length, createdAt),
+    ]);
+    const row = await one(db,
+      "SELECT * FROM router_proxy_requests WHERE id = ?", id);
+    return json({
+      ok: true, serverVersion: SERVER_VERSION,
+      request: proxyRequestView(row),
+    }, 202);
+  }
   const headers = sanitizeProxyStoredHeaders(
     validateProxyHeaders(body.headers, "request"));
   const bodyBytes = decodeBase64Strict(
@@ -5275,7 +5416,15 @@ async function handleGetProxyRequest(request, env, db, sessionId, requestId) {
       && row.response_content_length !== null
       && row.response_content_length !== undefined
     ? row.response_content_length : bodyBytes.length;
-  headers = [...headers,
+  // Velocidade no 4G: asset estatico integro pode ficar no cache
+  // do app por 5 min (reabrir nao refaz a viagem RB). Pagina/login
+  // nunca cacheia. So sucesso 200 e extensao estatica conhecida.
+  const staticAsset = row.response_status === 200
+    && /\.(?:css|m?js|png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|eot|avif|bmp)$/i
+      .test(row.path || "");
+  headers = [...headers.filter((h) => h.name !== "cache-control"),
+    { name: "cache-control",
+      value: staticAsset ? "private, max-age=300" : "no-store" },
     { name: "content-length", value: String(contentLength) }];
   let redirect = null;
   try { redirect = row.redirect_json ? JSON.parse(row.redirect_json) : null; }
@@ -5649,7 +5798,7 @@ function proxyBodyLooksLikeHtml(bytes) {
 }
 
 /**
- * Corpo cru que NAO pode virar sucesso 200 (sync-leve-14): o app
+ * Corpo cru que NAO pode virar sucesso 200 (sync-leve-15): o app
  * cacheia asset 200 e a pagina fica so com o topo, miolo branco,
  * e recarregar repete o erro guardado. Devolve a mensagem de
  * erro simples, ou null se o corpo pode seguir.
@@ -5685,7 +5834,7 @@ function proxyRawBodyError(row, bodyBytes, truncated) {
 
 /**
  * Codigo HTTP que a RB capturou no fetch (header novo do
- * husky-proxy.rsc sync-leve-14). RB antiga nao manda: fica 0 e o
+ * husky-proxy.rsc sync-leve-15). RB antiga nao manda: fica 0 e o
  * comportamento antigo (200 sintetizado) continua. So erro
  * (>= 400) e propagado para o app; 206 de Range remontado e 3xx
  * com corpo seguem como 200, como antes.
@@ -5721,7 +5870,7 @@ async function proxyMaybeDecompress(bytes) {
 }
 
 /**
- * Montagem de pedacos (sync-leve-14): indice fora de sequencia ou
+ * Montagem de pedacos (sync-leve-15): indice fora de sequencia ou
  * pedaco repetido (roteador ignorou Range e devolveu o comeco de
  * novo) nunca vira sucesso. Pedaco grande identico a outro pedaco
  * grande e duplicacao, nao conteudo real de pagina de roteador.
@@ -5959,7 +6108,7 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   }
   const bodyBytes = decompressed;
   const truncated = resultKind === "truncated";
-  // sync-leve-14: asset/frame vazio, HTML no lugar de JS/CSS ou
+  // sync-leve-15: asset/frame vazio, HTML no lugar de JS/CSS ou
   // JS/CSS cortado vira erro visivel, nunca 200 cacheavel no app.
   const rawBodyError = proxyRawBodyError(row, bodyBytes, truncated);
   if (rawBodyError) {
