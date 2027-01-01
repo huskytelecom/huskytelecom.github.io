@@ -1,7 +1,7 @@
 {
-  "versionCode": 61,
-  "versionName": "5.0.11",
-  "apkUrl": "https://muse.ai/files/1529436480252663/1502985231247987/4qn2c7nlnxt1s1p8zrwc6epf/HuskyApp-5.0.11.apk",
-  "sha256": "79e620bc46a69cfbbc834e9494f398faa5a31020c51c246b73636f7cefbdcecd",
-  "notes": "Login boaform: senha com hash da pagina, Origin/Referer/Host sem :80, abertura mais rapida."
+  "versionCode": 62,
+  "versionName": "5.0.12",
+  "apkUrl": "https://muse.ai/files/1529436480252663/1188454280403319/5lwrg7ti6qhtmjgdk7300ejc/HuskyApp-5.0.12.apk",
+  "sha256": "06e792190a2cb20faf4fae83746e8f46daf0d412a61941a0b79f2aaadc83005c",
+  "notes": "Login do roteador: redirect 302 tratado, cookie guardado, erro com detalhe real da RB."
 }
