@@ -81,6 +81,9 @@
     border-radius:999px;color:#dceeff;background:var(--panel);font-size:.95rem;text-decoration:none}
   .pill strong{color:#fff;letter-spacing:.14em}
   .diag{margin-top:10px;color:#5f7d95;font-size:.72rem;font-variant-numeric:tabular-nums}
+  .netdiag{margin:-4px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--muted);font-size:.78rem;line-height:1.55;text-align:left;white-space:pre-wrap;word-break:break-word}
+  .netdiag[hidden]{display:none}
+  .netdiag b{color:#bdefff}
   @media (max-width:390px){.badge{display:none}.results{gap:7px}}
 </style>
 </head>
@@ -108,6 +111,7 @@
   </section>
 
   <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
+  <div id="netdiag" class="netdiag" hidden></div>
 
   <section class="results" aria-label="Resultados">
     <article id="pingCard" class="result"><div class="rlabel">Ping</div><div id="ping" class="rvalue">—</div><div class="runit">ms</div></article>
@@ -131,248 +135,214 @@
 
 <script>
 'use strict';
-/* ============================================================
-   Husky — teste de velocidade leve
-   ------------------------------------------------------------
-   Por que a versão anterior travava no celular:
-   o motor (Cloudflare, ~70 KB) rodava na MESMA thread da tela,
-   lia cada pedaço de até 100 MB de download ali, criava uma
-   string de 50 MB pro upload e recalculava percentil a cada
-   leitura. O velocímetro disputava CPU com a medição.
-
-   Agora:
-   - TODA a medição roda num Web Worker (outra thread).
-   - O Worker só conta bytes (não guarda nada) e manda no
-     máximo 10 mensagens/segundo pra tela.
-   - A tela só desenha: 1 canvas, camada parada pré-desenhada,
-     por quadro só arco + ponteiro + número.
-   - Número contínuo: física de aceleração/freio até o valor
-     medido, sem pular e sem passar do medido.
-   ============================================================ */
+/* Husky teste v3: XHR onprogress + servidores reserva + diagnóstico
+   visível. Velocímetro independente em requestAnimationFrame (60fps),
+   número contínuo com física de aceleração/freio, sem pular. */
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-// Só pra diagnóstico local: ?api=http://127.0.0.1:PORTA (nunca outro host)
-const apiOverride = params.get('api');
-const API = (apiOverride && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(apiOverride))
-  ? apiOverride : 'https://speed.cloudflare.com';
 
-/* ---------------- Worker de medição ----------------
-   Função serializada e rodada em outra thread via Blob,
-   então continua sendo UM arquivo só pra publicar. */
-function workerMain() {
-  const post = m => self.postMessage(m);
-  const now = () => performance.now();
-  let api = 'https://speed.cloudflare.com';
-  let stopped = false;
+/* ---------------- Motor XHR (sem Worker, sem fetch stream) ----------------
+   Diagnóstico do zero no Brave/rede do Socram: ping (__down?bytes=0) e
+   upload (__up) respondiam, mas o download grande (__down?bytes=10MB,
+   fetch stream dentro de Worker, 6 conexões) voltava 0 byte — bloqueio/
+   limite do endpoint grande ou do stream no Worker, não falta de rede.
+   Estratégia nova: XHR com onprogress (o jeito do LibreSpeed), só 2
+   conexões, vários servidores reserva testados um a um, e diagnóstico
+   visível de cada tentativa. Se um servidor zerar, troca sozinho. */
+const CF = 'https://speed.cloudflare.com';
+const DOWN_ENDPOINTS = [
+  { name: 'Cloudflare', url: () => CF + '/__down?bytes=100000000&r=' + Math.random() },
+  { name: 'Cloudflare t0', url: () => 'https://t0.speed.cloudflare.com/__down?bytes=100000000&r=' + Math.random() },
+  { name: 'Atlanta (reserva)', url: () => 'https://atl.speedtest.clouvider.net/backend/garbage.php?ckSize=100&cors=true&r=' + Math.random() },
+  { name: 'Nova York (reserva)', url: () => 'https://nyc.speedtest.clouvider.net/backend/garbage.php?ckSize=100&cors=true&r=' + Math.random() }
+];
+const UP_ENDPOINTS = [
+  { name: 'Cloudflare', url: () => CF + '/__up?r=' + Math.random() },
+  { name: 'Atlanta (reserva)', url: () => 'https://atl.speedtest.clouvider.net/backend/empty.php?cors=true&r=' + Math.random() }
+];
+const diagLines = [];
+function netDiag(line) {
+  if (line) diagLines.push(line);
+  const el = $('netdiag');
+  el.hidden = false;
+  el.textContent = diagLines.join('\n');
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const median = a => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-  async function ping() {
-    const samples = [];
-    // 1 de aquecimento (abre conexão/TLS) + 8 medidos
-    for (let i = 0; i < 9 && !stopped; i++) {
-      const t0 = now();
-      try {
-        const r = await fetch(api + '/__down?bytes=0&r=' + Math.random(),
-          { cache: 'no-store' });
-        await r.arrayBuffer();
-      } catch (e) { if (i === 0) throw e; continue; }
-      const dt = now() - t0;
-      if (i > 0) samples.push(dt);
-      post({ type: 'live', phase: 'ping', mbps: 0,
-             ping: samples.length ? median(samples) : dt });
-    }
-    if (!samples.length) throw new Error('ping');
-    return median(samples);
+/* Medidor por amostras; final nunca divide pelo tempo parado. */
+function makeMeter(durationMs, onLive) {
+  const t0 = performance.now();
+  let total = 0, first = 0, last = 0, ema = 0, timer = 0;
+  const samples = [];
+  function rate(t, win) {
+    if (samples.length < 2) return 0;
+    let a = samples[0];
+    for (let i = samples.length - 1; i >= 0; i--) { a = samples[i]; if (samples[i][0] <= t - win) break; }
+    const b = samples[samples.length - 1];
+    return b[0] > a[0] ? (b[1] - a[1]) * 8 / ((b[0] - a[0]) / 1000) / 1e6 : 0;
   }
-  function median(a) {
-    const s = a.slice().sort((x, y) => x - y);
-    return s[Math.floor(s.length / 2)];
-  }
-
-  /* Medição por amostras [tempo, bytes acumulados].
-     Correções do bug "319 ao vivo, 0,00 no final":
-     - o resultado final divide pelos bytes até o ÚLTIMO byte recebido,
-       nunca pelo tempo parado depois (engasgo no fim não zera mais);
-     - se entrou byte, o final nunca é 0;
-     - um relógio manda leitura ao vivo a cada 100 ms mesmo sem byte
-       novo, então o ponteiro desce suave se engasgar, em vez de
-       congelar no valor alto e despencar no fim;
-     - a leitura ao vivo é suavizada (EMA) pra o ponteiro subir
-       contínuo, sem perseguir tremida de rede. */
-  function makeMeter(phase, durationMs) {
-    const t0 = now();
-    let total = 0, firstByte = 0, lastByte = 0, ema = 0, finished = false;
-    const samples = [];
-    function windowRate(t, win) {
-      if (samples.length < 2) return 0;
-      let a = samples[0];
-      for (let i = samples.length - 1; i >= 0; i--) {
-        a = samples[i];
-        if (samples[i][0] <= t - win) break;
-      }
-      const b = samples[samples.length - 1];
-      if (b[0] <= a[0]) return 0;
-      return (b[1] - a[1]) * 8 / ((b[0] - a[0]) / 1000) / 1e6;
-    }
-    const ticker = setInterval(() => {
-      if (finished || stopped || !firstByte) return;
-      const raw = windowRate(now(), 1000);
-      ema = ema ? ema + (raw - ema) * 0.45 : raw;
-      post({ type: 'live', phase, mbps: ema });
-    }, 100);
-    return {
-      add(n) {
-        const t = now();
-        if (!firstByte) firstByte = t;
-        lastByte = t;
-        total += n;
-        if (!samples.length || t - samples[samples.length - 1][0] >= 50)
-          samples.push([t, total]);
-      },
-      get total() { return total; },
-      get elapsed() { return now() - t0; },
-      stop() { finished = true; clearInterval(ticker); },
-      done() {
-        finished = true; clearInterval(ticker);
-        if (!total || !firstByte) return 0;
-        const end = lastByte || now();
-        // ignora o 1º segundo (rampa): parte da 1ª amostra depois dele
-        let a = null;
-        for (const sm of samples) if (sm[0] - firstByte >= 1000) { a = sm; break; }
-        let v = 0;
-        if (a && end > a[0] && total > a[1])
-          v = (total - a[1]) * 8 / ((end - a[0]) / 1000) / 1e6;
-        else if (end > firstByte)
-          v = total * 8 / ((end - firstByte) / 1000) / 1e6;
-        if (!(v > 0)) v = ema; // entrou byte: final nunca é 0
-        if (!(v > 0))
-          v = total * 8 / Math.max(1, (end - firstByte) / 1000) / 1e6; // rajada curta não infla
-        return v;
-      },
-      shouldStop() {
-        const e = now() - t0;
-        if (e >= durationMs) return true;
-        if (e >= 5000 && total >= 250e6) return true;
-        return false;
-      }
-    };
-  }
-  self.__makeMeter = makeMeter; // só pros testes locais
-
-  async function download() {
-    const meter = makeMeter('download', 8000);
-    const STREAMS = 6, CHUNK = 10e6;
-    async function stream() {
-      while (!stopped && !meter.shouldStop()) {
-        const ctrl = new AbortController();
-        let lastProgress = now();
-        const killer = setInterval(() => {
-          // fim do teste OU fluxo engasgado há 2,5 s: corta e recomeça
-          if (stopped || meter.shouldStop() || now() - lastProgress > 2500)
-            ctrl.abort();
-        }, 200);
-        try {
-          const r = await fetch(api + '/__down?bytes=' + CHUNK + '&r=' + Math.random(),
-            { cache: 'no-store', signal: ctrl.signal });
-          if (!r.ok || !r.body) throw new Error('down ' + r.status);
-          const reader = r.body.getReader();
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            lastProgress = now();
-            meter.add(value.length); // só conta, não guarda
-            if (meter.shouldStop()) { try { await reader.cancel(); } catch (e) {} break; }
-          }
-        } catch (e) {
-          if (stopped || meter.shouldStop()) break;
-          await sleep(150); // engasgou/erro: tenta de novo já
-        } finally { clearInterval(killer); }
-      }
-    }
-    try {
-      await Promise.all(Array.from({ length: STREAMS }, stream));
-    } finally { meter.stop(); }
-    return meter.done();
-  }
-
-  function upload() {
-    return new Promise((resolve, reject) => {
-      const meter = makeMeter('upload', 8000);
-      const STREAMS = 3;
-      // Payload gerado UMA vez, aqui no Worker (nunca na tela)
-      const payload = new Blob([new Uint8Array(8e6)], { type: 'application/octet-stream' });
-      let finished = 0, failed = 0;
-      const xhrs = [];
-      function stream() {
-        if (stopped || meter.shouldStop()) return end();
-        const xhr = new XMLHttpRequest();
-        xhrs.push(xhr);
-        let sent = 0;
-        xhr.open('POST', api + '/__up?r=' + Math.random(), true);
-        xhr._last = now();
-        xhr.upload.onprogress = e => {
-          xhr._last = now();
-          const d = e.loaded - sent; sent = e.loaded;
-          if (d > 0) meter.add(d);
-          if (meter.shouldStop() || stopped) xhr.abort();
-        };
-        xhr.onload = () => stream();
-        xhr.onerror = () => { failed++; end(); };
-        xhr.onabort = () => {
-          if (stopped || meter.shouldStop()) end();
-          else stream(); // engasgou: recomeça o fluxo
-        };
-        xhr.send(payload);
-      }
-      function end() {
-        if (++finished >= STREAMS) {
-          meter.stop();
-          if (failed === STREAMS && meter.total === 0) reject(new Error('upload'));
-          else resolve(meter.done());
-        }
-      }
-      const guard = setInterval(() => {
-        if (stopped || meter.shouldStop()) {
-          clearInterval(guard);
-          xhrs.forEach(x => { try { x.abort(); } catch (e) {} });
-        } else {
-          // só corta o fluxo parado há 3 s; o onabort recomeça ele
-          xhrs.forEach(x => {
-            if (x._last && now() - x._last > 3000) {
-              x._last = now();
-              try { x.abort(); } catch (e) {}
-            }
-          });
-        }
-      }, 200);
-      for (let i = 0; i < STREAMS; i++) stream();
-    });
-  }
-
-  self.onmessage = async e => {
-    if (e.data.type === 'stop') { stopped = true; return; }
-    if (e.data.type !== 'start') return;
-    api = e.data.api || api;
-    stopped = false;
-    try {
-      post({ type: 'phase', phase: 'ping' });
-      const p = await ping();
-      post({ type: 'result', phase: 'ping', ping: p });
-      if (stopped) return;
-      post({ type: 'phase', phase: 'download' });
-      const d = await download();
-      post({ type: 'result', phase: 'download', mbps: d });
-      if (stopped) return;
-      post({ type: 'phase', phase: 'upload' });
-      const u = await upload();
-      post({ type: 'result', phase: 'upload', mbps: u });
-      post({ type: 'done', ping: p, download: d, upload: u });
-    } catch (err) {
-      post({ type: 'error', message: String(err && err.message || err) });
+  return {
+    start() {
+      timer = setInterval(() => {
+        if (!first) return;
+        const raw = rate(performance.now(), 1000);
+        ema = ema ? ema + (raw - ema) * 0.4 : raw;
+        onLive(ema);
+      }, 100);
+    },
+    add(n) {
+      const t = performance.now();
+      if (!first) first = t;
+      last = t; total += n;
+      if (!samples.length || t - samples[samples.length - 1][0] >= 50) samples.push([t, total]);
+    },
+    get total() { return total; },
+    get elapsed() { return performance.now() - t0; },
+    shouldStop() {
+      const e = performance.now() - t0;
+      return e >= durationMs || (e >= 5000 && total >= 250e6);
+    },
+    done() {
+      clearInterval(timer);
+      if (!total || !first) return 0;
+      let a = null;
+      for (const sm of samples) if (sm[0] - first >= 1000) { a = sm; break; }
+      let v = 0;
+      if (a && last > a[0] && total > a[1]) v = (total - a[1]) * 8 / ((last - a[0]) / 1000) / 1e6;
+      else if (last > first) v = total * 8 / ((last - first) / 1000) / 1e6;
+      if (!(v > 0)) v = ema;
+      if (!(v > 0)) v = total * 8 / Math.max(1, (last - first) / 1000) / 1e6;
+      return v;
     }
   };
+}
+
+/* Uma conexão XHR de download: conta pelo onprogress, reinicia a cada
+   16 MB pra não acumular resposta na memória, registra status/erro. */
+function xhrDownload(ep, meter, state) {
+  return new Promise(resolve => {
+    let xhr = null, loaded = 0, settled = false;
+    const finish = () => { if (!settled) { settled = true; resolve(); } };
+    state.abort = () => { try { xhr && xhr.abort(); } catch (e) {} finish(); };
+    (function open() {
+      if (state.dead || meter.shouldStop()) return finish();
+      xhr = new XMLHttpRequest(); loaded = 0;
+      xhr.open('GET', ep.url(), true);
+      xhr.onprogress = e => {
+        const d = e.loaded - loaded; loaded = e.loaded;
+        if (d > 0) { meter.add(d); state.bytes += d; state.lastByte = performance.now(); }
+        if (loaded >= 16e6 && !meter.shouldStop() && !state.dead) { xhr.abort(); open(); }
+        else if (meter.shouldStop()) state.abort();
+      };
+      xhr.onload = () => {
+        state.status = xhr.status;
+        if (xhr.status >= 400) { state.error = 'HTTP ' + xhr.status; return finish(); }
+        open();
+      };
+      xhr.onerror = () => { state.status = xhr.status || 0; state.error = 'erro de rede/CORS'; finish(); };
+      xhr.ontimeout = () => { state.error = 'tempo esgotado'; finish(); };
+      xhr.onabort = () => { if (state.dead || meter.shouldStop()) finish(); };
+      xhr.timeout = 12000;
+      try { xhr.send(); } catch (e) { state.error = String(e && e.message || e); finish(); }
+    })();
+  });
+}
+
+async function downloadPhase(onLive, endpoints, durationMs, stallMs) {
+  for (const ep of (endpoints || DOWN_ENDPOINTS)) {
+    const meter = makeMeter(durationMs || 8000, onLive);
+    const states = [{ bytes: 0, status: 0, error: '', lastByte: 0 }, { bytes: 0, status: 0, error: '', lastByte: 0 }];
+    meter.start();
+    const t0 = performance.now();
+    const conns = states.map(st => xhrDownload(ep, meter, st));
+    // vigia: 2,5 s sem nenhum byte = servidor morto, troca pro reserva
+    while (!meter.shouldStop() && performance.now() - t0 < 9000) {
+      await sleep(200);
+      if (meter.total === 0 && performance.now() - t0 > (stallMs || 2500)) break;
+      if (states.every(st => st.error)) break;
+    }
+    states.forEach(st => { st.dead = true; st.abort && st.abort(); });
+    await Promise.race([Promise.all(conns), sleep(500)]);
+    const mbps = meter.done();
+    const err = states.map(st => st.error).filter(Boolean)[0] || '';
+    const status = states.map(st => st.status).filter(Boolean)[0] || 0;
+    netDiag(`Download · ${ep.name}: ${(meter.total / 1e6).toFixed(1)} MB` +
+      (status ? ` · HTTP ${status}` : '') + (err ? ` · ${err}` : '') +
+      (mbps > 0 ? ` · ${mbps.toFixed(1)} Mbps` : ' · zerou, tentando reserva…'));
+    if (mbps > 0 && meter.total >= 500000) return mbps;
+    onLive(0);
+  }
+  return 0;
+}
+
+function xhrUpload(ep, meter, state, payload) {
+  return new Promise(resolve => {
+    let xhr = null, sent = 0, settled = false;
+    const finish = () => { if (!settled) { settled = true; resolve(); } };
+    state.abort = () => { try { xhr && xhr.abort(); } catch (e) {} finish(); };
+    (function open() {
+      if (state.dead || meter.shouldStop()) return finish();
+      xhr = new XMLHttpRequest(); sent = 0;
+      xhr.open('POST', ep.url(), true);
+      xhr.upload.onprogress = e => {
+        const d = e.loaded - sent; sent = e.loaded;
+        if (d > 0) meter.add(d);
+        if (meter.shouldStop()) state.abort();
+      };
+      xhr.onload = () => { state.status = xhr.status; open(); };
+      xhr.onerror = () => { state.error = 'erro de rede/CORS'; finish(); };
+      xhr.onabort = () => { if (state.dead || meter.shouldStop()) finish(); };
+      xhr.timeout = 15000;
+      try { xhr.send(payload); } catch (e) { state.error = String(e && e.message || e); finish(); }
+    })();
+  });
+}
+
+async function uploadPhase(onLive, endpoints, durationMs, stallMs) {
+  const payload = new Blob([new Uint8Array(8e6)], { type: 'application/octet-stream' });
+  for (const ep of (endpoints || UP_ENDPOINTS)) {
+    const meter = makeMeter(durationMs || 8000, onLive);
+    const states = [{}, {}];
+    meter.start();
+    const t0 = performance.now();
+    const conns = states.map(st => xhrUpload(ep, meter, st, payload));
+    while (!meter.shouldStop() && performance.now() - t0 < 9000) {
+      await sleep(200);
+      if (meter.total === 0 && performance.now() - t0 > 2500) break;
+      if (states.every(st => st.error)) break;
+    }
+    states.forEach(st => { st.dead = true; st.abort && st.abort(); });
+    await Promise.race([Promise.all(conns), sleep(500)]);
+    const mbps = meter.done();
+    const err = states.map(st => st.error).filter(Boolean)[0] || '';
+    netDiag(`Upload · ${ep.name}: ${(meter.total / 1e6).toFixed(1)} MB` +
+      (err ? ` · ${err}` : '') + (mbps > 0 ? ` · ${mbps.toFixed(1)} Mbps` : ' · zerou, tentando reserva…'));
+    if (mbps > 0 && meter.total >= 500000) return mbps;
+    onLive(0);
+  }
+  return 0;
+}
+
+async function pingPhase(onLive) {
+  const samples = [];
+  for (let i = 0; i < 9; i++) {
+    const t0 = performance.now();
+    const okPing = await new Promise(resolve => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', CF + '/__down?bytes=0&r=' + Math.random(), true);
+      xhr.onload = () => resolve(xhr.status < 400);
+      xhr.onerror = () => resolve(false);
+      xhr.timeout = 5000; xhr.ontimeout = () => resolve(false);
+      try { xhr.send(); } catch (e) { resolve(false); }
+    });
+    if (!okPing) { if (i === 0) continue; else continue; }
+    const dt = performance.now() - t0;
+    if (i > 0) { samples.push(dt); onLive(median(samples)); }
+  }
+  if (!samples.length) throw new Error('ping');
+  return median(samples);
 }
 
 /* ---------------- Velocímetro (só desenho) ---------------- */
@@ -420,13 +390,13 @@ function buildStatic() {
 
 function resize() {
   const box = canvas.getBoundingClientRect();
-  const dpr = Math.min(2, devicePixelRatio || 1);
+  const dpr = Math.min(1.5, devicePixelRatio || 1);
   W = box.width; H = box.height;
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
   cx = W / 2; cy = H / 2; R = Math.min(W, H) * 0.44;
   buildStatic();
-  draw();
+  lastDrawn = -1; draw();
 }
 
 const fmt = v => v >= 100 ? v.toFixed(1).replace('.', ',')
@@ -439,7 +409,7 @@ let target = 0;       // alvo suavizado que o ponteiro persegue
 let phaseLabel = 'PRONTO';
 let unitLabel = 'Mbps';
 let raf = 0, lastT = 0;
-let frames = 0, longFrames = 0, maxGap = 0, counting = false;
+let frames = 0, longFrames = 0, maxGap = 0, counting = false, lastDrawn = -1, lastPhase = '';
 
 function draw() {
   const dpr = canvas.width / W;
@@ -507,7 +477,7 @@ function tick(t) {
       shown = targetRaw; target = targetRaw; velocity = 0;
     }
   }
-  draw();
+  if (Math.abs(shown - lastDrawn) > 0.004 || phaseLabel !== lastPhase) { draw(); lastDrawn = shown; lastPhase = phaseLabel; }
   if (!counting && shown === targetRaw && velocity === 0) {
     cancelAnimationFrame(raf); raf = 0; // parado: zero CPU
   }
@@ -516,9 +486,9 @@ function wake() {
   if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(tick); }
 }
 
-/* ---------------- Ligação com o Worker ---------------- */
+/* ---------------- Ligação motor <-> tela ---------------- */
 const startBtn = $('start'), statusEl = $('status');
-let worker = null, running = false;
+let running = false;
 const results = { ping: null, download: null, upload: null };
 const cardText = {};
 function setCard(id, text) {
@@ -528,69 +498,56 @@ function setActive(name) {
   for (const n of ['ping', 'download', 'upload'])
     $(n + 'Card').classList.toggle('active', n === name);
 }
-const PHASE_UI = {
-  ping:     ['PING', '1 de 3 — medindo o ping…'],
-  download: ['DOWNLOAD', '2 de 3 — medindo o download…'],
-  upload:   ['UPLOAD', '3 de 3 — medindo o upload…']
-};
+function phaseUI(name, label, text, unit) {
+  phaseLabel = label; unitLabel = unit;
+  statusEl.textContent = text;
+  setActive(name);
+  targetRaw = 0; wake();
+}
 
-function onWorkerMessage(e) {
-  const m = e.data;
-  if (m.type === 'phase') {
-    phaseLabel = PHASE_UI[m.phase][0];
-    statusEl.textContent = PHASE_UI[m.phase][1];
-    setActive(m.phase);
-    if (m.phase !== 'ping') { targetRaw = 0; unitLabel = 'Mbps'; }
-    else unitLabel = 'ms';
-    wake();
-  } else if (m.type === 'live') {
-    if (m.phase === 'ping') {
-      targetRaw = m.ping || 0;
-      if (m.ping) setCard('ping', String(Math.round(m.ping)));
-    } else {
-      targetRaw = m.mbps || 0;
-      setCard(m.phase, String(Math.round(m.mbps || 0)));
-    }
-    wake();
-  } else if (m.type === 'result') {
-    if (m.phase === 'ping') {
-      results.ping = m.ping;
-      setCard('ping', String(Math.round(m.ping)));
-    } else {
-      results[m.phase] = m.mbps;
-      setCard(m.phase, fmt(m.mbps));
-      targetRaw = m.mbps;
-    }
-    wake();
-  } else if (m.type === 'done') {
-    finish(m);
-  } else if (m.type === 'error') {
+async function runTest() {
+  try {
+    phaseUI('ping', 'PING', '1 de 3 — medindo o ping…', 'ms');
+    results.ping = await pingPhase(v => { targetRaw = v; setCard('ping', String(Math.round(v))); wake(); });
+    setCard('ping', String(Math.round(results.ping)));
+
+    phaseUI('download', 'DOWNLOAD', '2 de 3 — medindo o download…', 'Mbps');
+    results.download = await downloadPhase(v => { targetRaw = v; setCard('download', String(Math.round(v))); wake(); });
+    setCard('download', results.download > 0 ? fmt(results.download) : '—');
+    if (!(results.download > 0))
+      netDiag('Download falhou em todos os servidores. Manda print deste diagnóstico.');
+
+    phaseUI('upload', 'UPLOAD', '3 de 3 — medindo o upload…', 'Mbps');
+    results.upload = await uploadPhase(v => { targetRaw = v; setCard('upload', String(Math.round(v))); wake(); });
+    setCard('upload', results.upload > 0 ? fmt(results.upload) : '—');
+    finish(results);
+  } catch (err) {
+    netDiag('Erro: ' + String(err && err.message || err));
     fail();
   }
 }
 
 function finish(m) {
   running = false; counting = false;
-  const dl = m.download > 0 ? m.download : (results.download || 0);
-  const ul = m.upload > 0 ? m.upload : (results.upload || 0);
-  m = { ping: m.ping, download: dl, upload: ul };
   phaseLabel = 'RESULTADO'; unitLabel = 'Mbps download';
-  targetRaw = dl;
+  targetRaw = m.download || 0;
   setCard('ping', String(Math.round(m.ping)));
-  setCard('download', fmt(m.download));
-  setCard('upload', fmt(m.upload));
+  setCard('download', m.download > 0 ? fmt(m.download) : '—');
+  setCard('upload', m.upload > 0 ? fmt(m.upload) : '—');
   setActive(null);
-  statusEl.classList.remove('error');
-  statusEl.textContent = 'Teste concluído.';
-  canvas.setAttribute('aria-label',
-    `Resultado: ping ${Math.round(m.ping)} ms, download ${fmt(m.download)} Mbps, upload ${fmt(m.upload)} Mbps`);
+  if (m.download > 0 && m.upload > 0) {
+    statusEl.classList.remove('error');
+    statusEl.textContent = 'Teste concluído.';
+    saveHistory(m);
+  } else {
+    statusEl.classList.add('error');
+    statusEl.textContent = 'Um servidor não respondeu. Olha o diagnóstico abaixo e manda print.';
+  }
   $('diag').textContent =
     `quadros ${frames} · travadas >50ms: ${longFrames} · maior pausa ${Math.round(maxGap)}ms`;
-  saveHistory(m);
   startBtn.disabled = false;
   startBtn.textContent = 'Testar novamente';
   wake();
-  if (worker) { worker.terminate(); worker = null; }
 }
 
 function fail() {
@@ -602,7 +559,6 @@ function fail() {
   startBtn.disabled = false;
   startBtn.textContent = 'Tentar novamente';
   wake();
-  if (worker) { worker.terminate(); worker = null; }
 }
 
 startBtn.addEventListener('click', () => {
@@ -612,22 +568,16 @@ startBtn.addEventListener('click', () => {
   setCard('ping', '—'); setCard('download', '—'); setCard('upload', '—');
   shown = 0; velocity = 0; target = 0; targetRaw = 0;
   frames = 0; longFrames = 0; maxGap = 0; counting = true;
+  diagLines.length = 0;
+  $('netdiag').hidden = true; $('netdiag').textContent = '';
   $('diag').textContent = '';
   statusEl.classList.remove('error');
   startBtn.disabled = true;
   startBtn.textContent = 'Testando…';
-  try {
-    const blob = new Blob([`(${workerMain.toString()})()`],
-      { type: 'text/javascript' });
-    worker = new Worker(URL.createObjectURL(blob));
-    worker.onmessage = onWorkerMessage;
-    worker.onerror = fail;
-    worker.postMessage({ type: 'start', api: API });
-    wake();
-  } catch (err) {
-    fail();
-  }
+  wake();
+  runTest();
 });
+window.__husky = { makeMeter, downloadPhase, uploadPhase, DOWN_ENDPOINTS, UP_ENDPOINTS }; // testes locais
 
 /* ---------------- Relógio, clima, histórico (leves) ---------------- */
 function clock() {
