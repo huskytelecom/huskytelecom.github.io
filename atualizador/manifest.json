@@ -1,0 +1,126 @@
+{
+  "version": "sync-leve-11",
+  "base": "https://huskytelecom.github.io/atualizador/",
+  "files": [
+    {
+      "path": "Atualizar-Servidor-Husky.bat",
+      "sha256": "4368d127d49f362e11546d03fff90d13f2775842f1d2594edc2f396b0b62f59b"
+    },
+    {
+      "path": "server/package.json",
+      "sha256": "a11f86c4ebd9832d762f2616d7fa1e8a05ec7ab914edde7c2df9b3eac5171d8e"
+    },
+    {
+      "path": "server/wrangler.toml",
+      "sha256": "a5d89c4f3c0992d94c494aa21f9cbcdeabfafe812c435b5238d50712e933e9fe"
+    },
+    {
+      "path": "server/migrations/0001_init.sql",
+      "sha256": "a64d0b0fc3e281778e1e8d5ec4d52e2f8da060bd4a1a9bd0223fb5d9eebd14e7"
+    },
+    {
+      "path": "server/migrations/0002_limpar_consumo_inflado.sql",
+      "sha256": "55c0948bbae0637410cb8c1abca9df6ab58fae2f60c6b1262dce0b3618e97a52"
+    },
+    {
+      "path": "server/migrations/0003_presenca_snapshot.sql",
+      "sha256": "0a0aee2a0c7195ad8030680dd05fe886ab0d2f227da295356440aebfe6a1c151"
+    },
+    {
+      "path": "server/migrations/0004_reparar_presenca.sql",
+      "sha256": "a1ec7e69d004d0db371fb5b572dd1b03d3574aca3f4ddbd109d0833fdfdf2817"
+    },
+    {
+      "path": "server/migrations/0005_vpn_acesso_remoto.sql",
+      "sha256": "10bcdc341b2984e057e06f329692923247b7e52d7c53b4aa3298544534b93f06"
+    },
+    {
+      "path": "server/migrations/0006_vpn_automatica_login.sql",
+      "sha256": "3dc494255df72a54e2badda92d4ac69f2300cc9f0f8ee11fd6ab182d3cbd6c6d"
+    },
+    {
+      "path": "server/migrations/0007_usuarios_padrao.sql",
+      "sha256": "03c594ad8eebd517c7a693200b1e14f06b364c010bd4d91362c9e7fb160cbbc1"
+    },
+    {
+      "path": "server/migrations/0008_atualizacao_aprovada.sql",
+      "sha256": "0c415b46dcfa0f400eb28b10c47728ffc53e5f2949b57864656f9b07fe7237f2"
+    },
+    {
+      "path": "server/migrations/0009_senha_temporaria.sql",
+      "sha256": "d58b18d073f959f41eaa70bc313a0a54c258d6b28d751a030c026ead477637d7"
+    },
+    {
+      "path": "server/migrations/0010_pbkdf2_workers.sql",
+      "sha256": "61795742db5513e278d10603f1b72017ccfb280c5bd77489422377a64e8de704"
+    },
+    {
+      "path": "server/migrations/0011_usuario_pai_adminisp.sql",
+      "sha256": "0f984db53b005da5f2826700665ecabd17192ceacb7dc45a1628c5dc06783a26"
+    },
+    {
+      "path": "server/migrations/0012_codigo_por_usuario.sql",
+      "sha256": "1dd820cfa20b1e66e01bf9fb2dbb2719d58c4f124b7426b7eea1f02b78fb3183"
+    },
+    {
+      "path": "server/migrations/0013_queda_em_massa.sql",
+      "sha256": "40c4d2f858bfc4a9b82e2ec74485fcbc4df1dc533dbff50deda87518dbfc3f25"
+    },
+    {
+      "path": "server/migrations/0014_email_redefinir_senha.sql",
+      "sha256": "020c8ec05f0e50c69cedaef81b8771a4626c18f427ec23165a3e0f1d5dcffa1b"
+    },
+    {
+      "path": "server/migrations/0015_cliente_online_remoto.sql",
+      "sha256": "448249cb898804cf91426eafb9cde43c7e8525a282076d2d8a78dba425bfaec9"
+    },
+    {
+      "path": "server/migrations/0016_grafico_consumo.sql",
+      "sha256": "87d0d33ce1188ede0d5f214d1ea0953dcae8720cc13fe9259b4a1a4732face9a"
+    },
+    {
+      "path": "server/migrations/0017_sinal_fibra.sql",
+      "sha256": "669f6da5c581133c9d0ce5d5ce2c14d7628cb39b81c4bdca839b6c85f86c4674"
+    },
+    {
+      "path": "server/migrations/0018_erros_app.sql",
+      "sha256": "44b4a8c75eb792207b109a383b49960e6b29e4b3300ddbc506c6d6dd0df18035"
+    },
+    {
+      "path": "server/migrations/0019_auditoria_indices.sql",
+      "sha256": "6c4326702475a6f547a9ecd28e4f46a05c4a4c8a24158bb68df11419e954e8e2"
+    },
+    {
+      "path": "server/migrations/0020_sync_leve_indices.sql",
+      "sha256": "efd7b169fdc23c3b3f349930ad3161e188ff0f8a35dc9a295cf9b751801bb4eb"
+    },
+    {
+      "path": "server/migrations/0021_proxy_roteador.sql",
+      "sha256": "24f121086e0ddb66ea672be98fd962d2141fe5c956d628a49ba7c660d53257c2"
+    },
+    {
+      "path": "server/migrations/0022_proxy_rb_real.sql",
+      "sha256": "a6ff10cc6599004df3927177add97d19bc925f478a373d540def152fe64f8a9e"
+    },
+    {
+      "path": "server/migrations/0023_porta_remoto.sql",
+      "sha256": "f43a2da5c123c47a4ff5f896cb4ccb683fd1859da02ca41eef0cb008782629b6"
+    },
+    {
+      "path": "server/src/index.js",
+      "sha256": "9f0821b13298a286700016cc1309fd8335000963ddb9bf0d1601c22f42b01c34"
+    },
+    {
+      "path": "server/src/optical.js",
+      "sha256": "dc488c3bc494d99fa1a917fb5e641b84a7c77d350cbe56a756ad9351911314f2"
+    },
+    {
+      "path": "server/src/parser.js",
+      "sha256": "7ea2951b201362767ca91660b50a44b2657732c8b401f0ee06f28c293f37c307"
+    },
+    {
+      "path": "server/src/push.js",
+      "sha256": "2b9ea92cfb683e62a446f2a5611aba2823ad3f2b98ba5a039f0bb25aecb008d1"
+    }
+  ]
+}

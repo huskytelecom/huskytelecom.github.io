@@ -1,0 +1,15 @@
+-- Correção única do consumo inflado da primeira sincronização.
+--
+-- Antes desta correção, a primeira leitura de cada sessão PPPoE somava o
+-- contador acumulado inteiro da interface como "consumo de hoje"
+-- (ex.: 1373 GB no primeiro dia). Esses valores em daily_usage não são
+-- recuperáveis dia a dia, então a tabela de consumo diário recomeça do
+-- zero. Clientes, pagamentos, alertas e comandos NÃO são tocados.
+--
+-- sessions_usage é preservada de propósito: ela guarda a última leitura
+-- de cada sessão e vira a baseline. A partir daqui só entra no consumo
+-- o crescimento do contador depois dessa leitura.
+--
+-- Migração do Wrangler roda uma única vez (fica registrada no D1);
+-- rodar "migrations apply" de novo não apaga o consumo novo.
+DELETE FROM daily_usage;

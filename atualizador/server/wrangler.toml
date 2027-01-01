@@ -1,0 +1,30 @@
+# Husky Telecom — backend (Cloudflare Worker + D1)
+# database_id real do D1 husky-telecom ja preenchido.
+# Segredos (ADMIN_TOKEN, VPN_PSK_KEY, FCM_SERVICE_ACCOUNT_JSON,
+# RESEND_API_KEY, EMAIL_FROM) NÃO vão aqui:
+# use `wrangler secret put NOME` ou o arquivo .dev.vars no uso local.
+
+name = "husky-telecom-api"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "husky-telecom"
+database_id = "65bec868-82f8-4d1d-8ce0-62e570d280c4"
+migrations_dir = "migrations"
+
+[vars]
+# Atualização do app Android (fallback; o anúncio normal é aprovado
+# pelo Socram e fica no banco. Sem APPROVED=true, nada é anunciado).
+APP_UPDATE_APPROVED = ""
+APP_UPDATE_VERSION_CODE = ""
+APP_UPDATE_VERSION_NAME = ""
+APP_UPDATE_APK_URL = ""
+APP_UPDATE_SHA256 = ""
+# Push FCM (opcional). O JSON da service account é secret, não var.
+FCM_PROJECT_ID = ""
+
+[triggers]
+# 06:00 UTC = 03:00 America/Sao_Paulo: renova teste de todos os PPPoE online.
+crons = ["0 6 * * *"]

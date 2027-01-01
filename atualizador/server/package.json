@@ -1,0 +1,1 @@
+{"description":"Backend Husky Telecom: Cloudflare Worker + D1, sem dependências npm.","name":"husky-telecom-server","private":true,"scripts":{"test":"node --test test/backend.test.mjs"},"type":"module","version":"0.1.0"}
