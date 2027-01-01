@@ -1,7 +1,7 @@
 {
-  "versionCode": 58,
-  "versionName": "5.0.8",
-  "apkUrl": "https://muse.ai/files/1529436480252663/2236316810257442/6dk3pn1csfwt7vk5za5xgai4/HuskyApp-5.0.8.apk",
-  "sha256": "3b961f7b01a073d9d8197080ae649f71f59c38d5719862de0a408a32e1b783f4",
-  "notes": "App mais leve e profissional, tela de consumo nova e acesso remoto otimizado."
+  "versionCode": 59,
+  "versionName": "5.0.9",
+  "apkUrl": "https://muse.ai/files/1529436480252663/2249571478967979/mlsozsctlsh5p23l2zj6hxrr/HuskyApp-5.0.9.apk",
+  "sha256": "bdec8d875a0b72a455c96e47a96473d540f8dc1ec39b82432357210f70b4db66",
+  "notes": "Tela Clientes nova com dados uteis, filtros e atalhos. Botao Copiar erro/log no roteador."
 }
