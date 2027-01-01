@@ -191,62 +191,87 @@ function workerMain() {
     return s[Math.floor(s.length / 2)];
   }
 
-  /* Janela de medição: ignora o 1º segundo (rampa), mede bytes/tempo
-     do resto. Ao vivo: velocidade dos últimos ~800 ms. */
+  /* Medição por amostras [tempo, bytes acumulados].
+     Correções do bug "319 ao vivo, 0,00 no final":
+     - o resultado final divide pelos bytes até o ÚLTIMO byte recebido,
+       nunca pelo tempo parado depois (engasgo no fim não zera mais);
+     - se entrou byte, o final nunca é 0;
+     - um relógio manda leitura ao vivo a cada 100 ms mesmo sem byte
+       novo, então o ponteiro desce suave se engasgar, em vez de
+       congelar no valor alto e despencar no fim;
+     - a leitura ao vivo é suavizada (EMA) pra o ponteiro subir
+       contínuo, sem perseguir tremida de rede. */
   function makeMeter(phase, durationMs) {
     const t0 = now();
-    let total = 0, baseBytes = null, baseTime = 0, firstByte = 0;
-    const ring = []; // [t, total]
-    let lastPost = 0;
+    let total = 0, firstByte = 0, lastByte = 0, ema = 0, finished = false;
+    const samples = [];
+    function windowRate(t, win) {
+      if (samples.length < 2) return 0;
+      let a = samples[0];
+      for (let i = samples.length - 1; i >= 0; i--) {
+        a = samples[i];
+        if (samples[i][0] <= t - win) break;
+      }
+      const b = samples[samples.length - 1];
+      if (b[0] <= a[0]) return 0;
+      return (b[1] - a[1]) * 8 / ((b[0] - a[0]) / 1000) / 1e6;
+    }
+    const ticker = setInterval(() => {
+      if (finished || stopped || !firstByte) return;
+      const raw = windowRate(now(), 1000);
+      ema = ema ? ema + (raw - ema) * 0.45 : raw;
+      post({ type: 'live', phase, mbps: ema });
+    }, 100);
     return {
       add(n) {
-        if (!firstByte) firstByte = now();
-        total += n;
         const t = now();
-        if (baseBytes === null && t - firstByte >= 1000) {
-          baseBytes = total; baseTime = t;
-        }
-        if (!ring.length || t - ring[ring.length - 1][0] >= 50) {
-          ring.push([t, total]);
-          while (ring.length > 2 && t - ring[0][0] > 900) ring.shift();
-        }
-        if (t - lastPost >= 100) { // no máx. 10 msg/s pra tela
-          lastPost = t;
-          let mbps = 0;
-          if (ring.length > 1) {
-            const [ta, ba] = ring[0], [tb, bb] = ring[ring.length - 1];
-            if (tb > ta) mbps = (bb - ba) * 8 / ((tb - ta) / 1000) / 1e6;
-          }
-          post({ type: 'live', phase, mbps });
-        }
+        if (!firstByte) firstByte = t;
+        lastByte = t;
+        total += n;
+        if (!samples.length || t - samples[samples.length - 1][0] >= 50)
+          samples.push([t, total]);
       },
       get total() { return total; },
       get elapsed() { return now() - t0; },
+      stop() { finished = true; clearInterval(ticker); },
       done() {
-        const t = now();
-        if (baseBytes === null) { // conexão muito lenta: usa tudo
-          return firstByte ? total * 8 / ((t - firstByte) / 1000) / 1e6 : 0;
-        }
-        return (total - baseBytes) * 8 / ((t - baseTime) / 1000) / 1e6;
+        finished = true; clearInterval(ticker);
+        if (!total || !firstByte) return 0;
+        const end = lastByte || now();
+        // ignora o 1º segundo (rampa): parte da 1ª amostra depois dele
+        let a = null;
+        for (const sm of samples) if (sm[0] - firstByte >= 1000) { a = sm; break; }
+        let v = 0;
+        if (a && end > a[0] && total > a[1])
+          v = (total - a[1]) * 8 / ((end - a[0]) / 1000) / 1e6;
+        else if (end > firstByte)
+          v = total * 8 / ((end - firstByte) / 1000) / 1e6;
+        if (!(v > 0)) v = ema; // entrou byte: final nunca é 0
+        if (!(v > 0))
+          v = total * 8 / Math.max(1, (end - firstByte) / 1000) / 1e6; // rajada curta não infla
+        return v;
       },
       shouldStop() {
         const e = now() - t0;
         if (e >= durationMs) return true;
-        // Link rápido: já mediu o bastante, não gasta dados à toa
         if (e >= 5000 && total >= 250e6) return true;
         return false;
       }
     };
   }
+  self.__makeMeter = makeMeter; // só pros testes locais
 
   async function download() {
     const meter = makeMeter('download', 8000);
-    const STREAMS = 4, CHUNK = 25e6;
+    const STREAMS = 6, CHUNK = 10e6;
     async function stream() {
       while (!stopped && !meter.shouldStop()) {
         const ctrl = new AbortController();
+        let lastProgress = now();
         const killer = setInterval(() => {
-          if (stopped || meter.shouldStop()) ctrl.abort();
+          // fim do teste OU fluxo engasgado há 2,5 s: corta e recomeça
+          if (stopped || meter.shouldStop() || now() - lastProgress > 2500)
+            ctrl.abort();
         }, 200);
         try {
           const r = await fetch(api + '/__down?bytes=' + CHUNK + '&r=' + Math.random(),
@@ -256,16 +281,19 @@ function workerMain() {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
+            lastProgress = now();
             meter.add(value.length); // só conta, não guarda
             if (meter.shouldStop()) { try { await reader.cancel(); } catch (e) {} break; }
           }
         } catch (e) {
           if (stopped || meter.shouldStop()) break;
-          await sleep(300);
+          await sleep(150); // engasgou/erro: tenta de novo já
         } finally { clearInterval(killer); }
       }
     }
-    await Promise.all(Array.from({ length: STREAMS }, stream));
+    try {
+      await Promise.all(Array.from({ length: STREAMS }, stream));
+    } finally { meter.stop(); }
     return meter.done();
   }
 
@@ -283,18 +311,24 @@ function workerMain() {
         xhrs.push(xhr);
         let sent = 0;
         xhr.open('POST', api + '/__up?r=' + Math.random(), true);
+        xhr._last = now();
         xhr.upload.onprogress = e => {
+          xhr._last = now();
           const d = e.loaded - sent; sent = e.loaded;
           if (d > 0) meter.add(d);
           if (meter.shouldStop() || stopped) xhr.abort();
         };
         xhr.onload = () => stream();
         xhr.onerror = () => { failed++; end(); };
-        xhr.onabort = () => end();
+        xhr.onabort = () => {
+          if (stopped || meter.shouldStop()) end();
+          else stream(); // engasgou: recomeça o fluxo
+        };
         xhr.send(payload);
       }
       function end() {
         if (++finished >= STREAMS) {
+          meter.stop();
           if (failed === STREAMS && meter.total === 0) reject(new Error('upload'));
           else resolve(meter.done());
         }
@@ -303,6 +337,14 @@ function workerMain() {
         if (stopped || meter.shouldStop()) {
           clearInterval(guard);
           xhrs.forEach(x => { try { x.abort(); } catch (e) {} });
+        } else {
+          // só corta o fluxo parado há 3 s; o onabort recomeça ele
+          xhrs.forEach(x => {
+            if (x._last && now() - x._last > 3000) {
+              x._last = now();
+              try { x.abort(); } catch (e) {}
+            }
+          });
         }
       }, 200);
       for (let i = 0; i < STREAMS; i++) stream();
@@ -392,7 +434,8 @@ const fmt = v => v >= 100 ? v.toFixed(1).replace('.', ',')
 
 let shown = 0;        // valor exibido (contínuo)
 let velocity = 0;
-let target = 0;       // valor medido (alvo)
+let targetRaw = 0;    // valor medido (chega a cada 100 ms)
+let target = 0;       // alvo suavizado que o ponteiro persegue
 let phaseLabel = 'PRONTO';
 let unitLabel = 'Mbps';
 let raf = 0, lastT = 0;
@@ -436,35 +479,36 @@ function draw() {
   ctx.fillText(unitLabel, cx, cy + R * 0.42);
 }
 
-/* Física tipo carro: acelera, ganha velocidade e freia ao chegar.
-   Nunca passa do valor medido e nunca pula. */
+/* Física tipo Speedtest/carro: o alvo é suavizado (sem tremida),
+   o ponteiro acelera, ganha velocidade e freia ao chegar, sem
+   parar-e-arrancar a cada leitura e sem pular número. */
 function tick(t) {
   raf = requestAnimationFrame(tick);
-  const dt = Math.min(0.05, (t - lastT) / 1000 || 0.016);
+  const rawDt = (t - lastT) / 1000 || 0.016;
+  const dt = Math.min(0.05, rawDt);
   lastT = t;
   if (counting) {
     frames++;
-    const gap = dt * 1000;
+    const gap = rawDt * 1000; // pausa real, sem teto escondendo travada
     if (gap > 50) longFrames++;
     if (gap > maxGap) maxGap = gap;
   }
-  if (reduced) { shown = target; velocity = 0; }
+  // alvo suavizado: persegue a leitura sem tremer junto com ela
+  target += (targetRaw - target) * (1 - Math.exp(-dt / 0.18));
+  if (reduced) { shown = targetRaw; target = targetRaw; velocity = 0; }
   else {
-    const diff = target - shown;
-    const accel = diff * 55 - velocity * 15;     // mola amortecida
+    const omega = 6.5; // mola amortecida no ponto certo: sobe e assenta
+    const accel = (target - shown) * omega * omega - velocity * 2 * omega;
     velocity += accel * dt;
-    const maxV = Math.max(150, target * 3);    // teto de velocidade
-    velocity = Math.max(-maxV, Math.min(maxV, velocity));
     shown += velocity * dt;
-    if ((diff > 0 && shown > target) || (diff < 0 && shown < target)) {
-      shown = target; velocity = 0;              // não passa do medido
-    }
-    if (Math.abs(diff) < 0.05 && Math.abs(velocity) < 2) {
-      shown = target; velocity = 0;
+    if (shown < 0) { shown = 0; velocity = Math.max(0, velocity); }
+    if (Math.abs(targetRaw - shown) < 0.05 &&
+        Math.abs(target - targetRaw) < 0.05 && Math.abs(velocity) < 2) {
+      shown = targetRaw; target = targetRaw; velocity = 0;
     }
   }
   draw();
-  if (!counting && shown === target && velocity === 0) {
+  if (!counting && shown === targetRaw && velocity === 0) {
     cancelAnimationFrame(raf); raf = 0; // parado: zero CPU
   }
 }
@@ -496,15 +540,15 @@ function onWorkerMessage(e) {
     phaseLabel = PHASE_UI[m.phase][0];
     statusEl.textContent = PHASE_UI[m.phase][1];
     setActive(m.phase);
-    if (m.phase !== 'ping') { target = 0; unitLabel = 'Mbps'; }
+    if (m.phase !== 'ping') { targetRaw = 0; unitLabel = 'Mbps'; }
     else unitLabel = 'ms';
     wake();
   } else if (m.type === 'live') {
     if (m.phase === 'ping') {
-      target = m.ping || 0;
+      targetRaw = m.ping || 0;
       if (m.ping) setCard('ping', String(Math.round(m.ping)));
     } else {
-      target = m.mbps || 0;
+      targetRaw = m.mbps || 0;
       setCard(m.phase, String(Math.round(m.mbps || 0)));
     }
     wake();
@@ -515,7 +559,7 @@ function onWorkerMessage(e) {
     } else {
       results[m.phase] = m.mbps;
       setCard(m.phase, fmt(m.mbps));
-      target = m.mbps;
+      targetRaw = m.mbps;
     }
     wake();
   } else if (m.type === 'done') {
@@ -527,8 +571,11 @@ function onWorkerMessage(e) {
 
 function finish(m) {
   running = false; counting = false;
+  const dl = m.download > 0 ? m.download : (results.download || 0);
+  const ul = m.upload > 0 ? m.upload : (results.upload || 0);
+  m = { ping: m.ping, download: dl, upload: ul };
   phaseLabel = 'RESULTADO'; unitLabel = 'Mbps download';
-  target = m.download;
+  targetRaw = dl;
   setCard('ping', String(Math.round(m.ping)));
   setCard('download', fmt(m.download));
   setCard('upload', fmt(m.upload));
@@ -548,7 +595,7 @@ function finish(m) {
 
 function fail() {
   running = false; counting = false;
-  phaseLabel = 'ERRO'; target = 0;
+  phaseLabel = 'ERRO'; targetRaw = 0;
   statusEl.classList.add('error');
   statusEl.textContent = 'Não deu para concluir o teste. Confira a conexão e tente de novo.';
   setActive(null);
@@ -563,7 +610,7 @@ startBtn.addEventListener('click', () => {
   running = true;
   results.ping = results.download = results.upload = null;
   setCard('ping', '—'); setCard('download', '—'); setCard('upload', '—');
-  shown = 0; velocity = 0; target = 0;
+  shown = 0; velocity = 0; target = 0; targetRaw = 0;
   frames = 0; longFrames = 0; maxGap = 0; counting = true;
   $('diag').textContent = '';
   statusEl.classList.remove('error');
