@@ -61,6 +61,26 @@
   .rlabel{color:var(--muted);font-size:.72rem;font-weight:900;letter-spacing:.11em;text-transform:uppercase}
   .rvalue{margin-top:7px;font-size:clamp(1.4rem,7vw,1.95rem);font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
   .runit{margin-top:5px;color:var(--muted);font-size:.78rem;font-weight:700}
+  [hidden]{display:none!important}
+  .summary{margin-top:clamp(30px,7vh,64px);padding:30px 22px 24px;border:1px solid var(--line);
+    border-radius:30px;text-align:center;background:linear-gradient(160deg,var(--panel2),var(--panel));
+    box-shadow:0 24px 60px rgba(0,0,0,.24),inset 0 1px 0 rgba(255,255,255,.05);
+    animation:summary-in .45s ease both}
+  @keyframes summary-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){.summary{animation:none}}
+  .summary-check{width:52px;height:52px;margin:0 auto;display:grid;place-items:center;border-radius:50%;
+    color:#032033;background:linear-gradient(135deg,var(--cyan),var(--green));
+    font-size:1.65rem;font-weight:950;box-shadow:0 10px 28px rgba(47,230,168,.18)}
+  .summary h2{margin:16px 0 24px;font-size:1.35rem;letter-spacing:-.02em}
+  .summary-label{color:var(--cyan);font-size:.76rem;font-weight:900;letter-spacing:.13em;text-transform:uppercase}
+  .summary-hero{margin-top:6px;font-size:clamp(3.6rem,17vw,5.2rem);font-weight:900;line-height:.95;
+    letter-spacing:-.055em;font-variant-numeric:tabular-nums}
+  .summary-hero small{margin-left:8px;color:var(--muted);font-size:1rem;font-weight:800;letter-spacing:0}
+  .summary-grid{margin-top:26px;padding-top:22px;border-top:1px solid var(--line);
+    display:grid;grid-template-columns:1fr 1fr}
+  .summary-item+.summary-item{border-left:1px solid var(--line)}
+  .summary-value{margin-top:6px;font-size:1.65rem;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+  .summary-value small{margin-left:5px;color:var(--muted);font-size:.78rem;font-weight:800}
   button{width:100%;margin-top:16px;border:0;border-radius:999px;padding:16px 24px;color:#032033;
     background:linear-gradient(90deg,#25c8ff,var(--cyan) 38%,var(--green));box-shadow:0 10px 28px rgba(47,212,255,.16),inset 0 1px 0 rgba(255,255,255,.35);font:inherit;font-size:1.08rem;font-weight:950;cursor:pointer;transition:transform .18s ease,opacity .18s ease}
     -webkit-tap-highlight-color:transparent}
@@ -97,7 +117,7 @@
     <div class="badge">Uso interno</div>
   </header>
 
-  <section class="info" aria-label="Horário de Brasília e clima em Luziânia">
+  <section id="infoSection" class="info" aria-label="Horário de Brasília e clima em Luziânia">
     <div><div id="clock" class="clock">--:--</div><div class="sub">Brasília</div></div>
     <div class="divider"></div>
     <div class="weather"><div id="wicon" class="wicon">◐</div>
@@ -105,16 +125,33 @@
     </div>
   </section>
 
-  <section class="gauge-wrap" aria-label="Velocidade atual">
+  <section id="gaugeSection" class="gauge-wrap" aria-label="Velocidade atual">
     <canvas id="gauge" role="img" aria-label="Velocímetro"></canvas>
   </section>
 
   <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
 
-  <section class="results" aria-label="Resultados">
+  <section id="resultsSection" class="results" aria-label="Resultados">
     <article id="pingCard" class="result"><div class="rlabel">Ping</div><div id="ping" class="rvalue">—</div><div class="runit">ms</div></article>
     <article id="downloadCard" class="result"><div class="rlabel">Download</div><div id="download" class="rvalue">—</div><div class="runit">Mbps</div></article>
     <article id="uploadCard" class="result"><div class="rlabel">Upload</div><div id="upload" class="rvalue">—</div><div class="runit">Mbps</div></article>
+  </section>
+
+  <section id="summary" class="summary" hidden aria-label="Resumo do resultado">
+    <div class="summary-check" aria-hidden="true">✓</div>
+    <h2>Teste concluído</h2>
+    <div class="summary-label">↓ Download</div>
+    <div class="summary-hero"><span id="sumDownload">—</span><small>Mbps</small></div>
+    <div class="summary-grid">
+      <div class="summary-item">
+        <div class="summary-label">↑ Upload</div>
+        <div class="summary-value"><span id="sumUpload">—</span><small>Mbps</small></div>
+      </div>
+      <div class="summary-item">
+        <div class="summary-label">Ping</div>
+        <div class="summary-value"><span id="sumPing">—</span><small>ms</small></div>
+      </div>
+    </div>
   </section>
 
   <button id="start" type="button">Iniciar teste</button>
@@ -125,7 +162,7 @@
     <ul id="historyList" class="hlist"></ul>
   </section>
 
-  <footer>
+  <footer id="footerSection">
     <a class="pill" href="../apps/"><span>Feito pelo <strong>BETOVI</strong></span><span aria-hidden="true">›</span></a>
   </footer>
 </main>
@@ -147,6 +184,11 @@ const params = new URLSearchParams(location.search);
    conexões e vários servidores reserva testados um a um.
    Se um servidor zerar, troca sozinho. */
 const CF = 'https://speed.cloudflare.com';
+/* Ping: três portas da mesma rede Cloudflare. O navegador testa as três
+   e fica na que responder mais rápido da casa do cliente (anycast pode
+   cair em cidade diferente conforme o host/rota). h3 pode negociar
+   HTTP/3; t0 é outra porta oficial de medição. */
+const PING_ENDPOINTS = [CF, 'https://h3.speed.cloudflare.com', 'https://t0.speed.cloudflare.com'];
 const DOWN_ENDPOINTS = [
   { name: 'Cloudflare', url: () => CF + '/__down?bytes=100000000&r=' + Math.random() },
   { name: 'Cloudflare t0', url: () => 'https://t0.speed.cloudflare.com/__down?bytes=100000000&r=' + Math.random() },
@@ -322,23 +364,78 @@ async function uploadPhase(onLive, endpoints, durationMs, stallMs) {
   return shownBest;
 }
 
+/* Tempo que a própria Cloudflare diz que gastou processando a resposta
+   (Server-Timing). Isso NÃO é rede do cliente: o motor oficial da
+   Cloudflare soma cfSpeed* e desconta do TTFB. Sem esse desconto, um
+   ping de rede de ~27 ms aparecia como 79 ms porque o servidor gastou
+   ~52 ms pensando. Não inventa número: só tira o tempo declarado pelo
+   servidor da ida-e-volta real medida no navegador. */
+function parseCfServerTime(header) {
+  if (!header) return 0;
+  const req = header.match(/(?:^|,\s*)cfReq(?:uest)?Dur(?:ation)?;\s*dur=([0-9.]+)/i);
+  if (req && +req[1] > 0.01) return +req[1];
+  let sum = 0;
+  for (const m of header.matchAll(/(?:^|,\s*)cfSpeed[a-zA-Z]*;\s*dur=([0-9.]+)/gi)) sum += +m[1];
+  return sum > 0.01 ? sum : 0;
+}
+function calcPingSample(ttfb, serverTime) {
+  if (!(ttfb > 0)) return null;
+  const ping = ttfb - (serverTime || 0);
+  // Server-Timing maior que a ida-e-volta inteira é amostra inconsistente:
+  // descarta em vez de mostrar 0 inventado.
+  return ping >= 1 ? ping : null;
+}
+
+async function pingSample(host) {
+  const url = host + '/__down?bytes=0&huskyPing=' + Math.random();
+  const t0 = performance.now();
+  const res = await new Promise(resolve => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', url, true);
+    xhr.onload = () => resolve(xhr.status < 400
+      ? { ok: true, serverTime: parseCfServerTime(xhr.getResponseHeader && xhr.getResponseHeader('server-timing')) }
+      : { ok: false });
+    xhr.onerror = () => resolve({ ok: false });
+    xhr.timeout = 5000; xhr.ontimeout = () => resolve({ ok: false });
+    try { xhr.send(); } catch (e) { resolve({ ok: false }); }
+  });
+  if (!res.ok) return null;
+  const elapsed = performance.now() - t0;
+  // Jeito oficial Cloudflare: TTFB = responseStart - requestStart pelo
+  // Resource Timing (sem DNS/TLS/conexão, que o aquecimento já pagou).
+  let ttfb = elapsed;
+  try {
+    await sleep(0); // entrada de timing pode cair um tique depois
+    const entries = performance.getEntriesByName ? performance.getEntriesByName(url) : [];
+    const e = entries[entries.length - 1];
+    if (e && e.requestStart > 0 && e.responseStart > 0)
+      ttfb = (e.finalResponseHeadersStart || e.responseStart) - e.requestStart;
+  } catch (e) { /* sem Resource Timing: vale o relógio do XHR */ }
+  const ping = calcPingSample(ttfb, res.serverTime);
+  return ping == null ? null : { ping, raw: ttfb, serverTime: res.serverTime || 0 };
+}
+
 async function pingPhase(onLive) {
-  const samples = [];
-  for (let i = 0; i < 9; i++) {
-    const t0 = performance.now();
-    const okPing = await new Promise(resolve => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('GET', CF + '/__down?bytes=0&r=' + Math.random(), true);
-      xhr.onload = () => resolve(xhr.status < 400);
-      xhr.onerror = () => resolve(false);
-      xhr.timeout = 5000; xhr.ontimeout = () => resolve(false);
-      try { xhr.send(); } catch (e) { resolve(false); }
-    });
-    if (!okPing) { if (i === 0) continue; else continue; }
-    const dt = performance.now() - t0;
-    if (i > 0) { samples.push(dt); onLive(median(samples)); }
+  // Aquecimento em cada host (DNS/TLS/HTTP3 fora da conta), depois 3
+  // amostras intercaladas por host pra comparar na mesma condição.
+  const byHost = PING_ENDPOINTS.map(host => ({ host, samples: [] }));
+  for (const h of byHost) await pingSample(h.host);
+  for (let round = 0; round < 3; round++)
+    for (const h of byHost) {
+      const s = await pingSample(h.host);
+      if (s) h.samples.push(s.ping);
+    }
+  const valid = byHost.filter(h => h.samples.length >= 2);
+  if (!valid.length) throw new Error('ping');
+  valid.sort((a, b) => median(a.samples) - median(b.samples));
+  const winner = valid[0];
+  const samples = winner.samples.slice();
+  onLive(median(samples));
+  // Mais amostras só no host vencedor: mediana estável sem demorar.
+  for (let i = 0; i < 7; i++) {
+    const s = await pingSample(winner.host);
+    if (s) { samples.push(s.ping); onLive(median(samples)); }
   }
-  if (!samples.length) throw new Error('ping');
   return median(samples);
 }
 
@@ -775,6 +872,26 @@ async function runTest() {
   }
 }
 
+/* Final limpo: só o resumo. Velocímetro, relógio/clima, cards,
+   histórico e rodapé saem da tela; ficam marca, resumo e botão. */
+const summaryHiddenIds = ['infoSection', 'gaugeSection', 'status',
+  'resultsSection', 'historyBtn', 'historyPanel', 'footerSection'];
+function showSummary(m) {
+  $('sumDownload').textContent = fmt(m.download);
+  $('sumUpload').textContent = fmt(m.upload);
+  $('sumPing').textContent = String(Math.round(m.ping));
+  for (const id of summaryHiddenIds) $(id).hidden = true;
+  $('summary').hidden = false;
+}
+function clearSummary() {
+  if ($('summary').hidden) return;
+  $('summary').hidden = true;
+  for (const id of summaryHiddenIds) $(id).hidden = id === 'historyPanel';
+  $('historyBtn').setAttribute('aria-expanded', 'false');
+  $('historyBtn').textContent = 'Ver histórico de testes';
+  resize();
+}
+
 async function finish(m) {
   running = false; counting = false;
   phaseLabel = 'RESULTADO'; unitLabel = 'Mbps download';
@@ -796,7 +913,9 @@ async function finish(m) {
     statusEl.classList.remove('error');
     statusEl.textContent = 'Teste concluído.';
     saveHistory(m);
+    showSummary(m);
   } else {
+    clearSummary();
     statusEl.classList.add('error');
     statusEl.textContent = 'Não deu para medir agora. Confira a conexão e tente de novo.';
   }
@@ -806,6 +925,7 @@ async function finish(m) {
 }
 
 function fail() {
+  clearSummary();
   running = false; counting = false;
   phaseLabel = 'ERRO'; monotonic = false; mode = 'idle'; activePhase = null; transition = null;
   shown = target = targetRaw = 0; velocity = 0; lastDrawn = -1;
@@ -820,6 +940,7 @@ function fail() {
 
 startBtn.addEventListener('click', () => {
   if (running) return;
+  clearSummary();
   running = true;
   results.ping = results.download = results.upload = null;
   setCard('ping', '—'); setCard('download', '—'); setCard('upload', '—');
@@ -833,7 +954,7 @@ startBtn.addEventListener('click', () => {
   wake();
   runTest();
 });
-window.__husky = { makeMeter, downloadPhase, uploadPhase, DOWN_ENDPOINTS, UP_ENDPOINTS }; // testes locais
+window.__husky = { makeMeter, downloadPhase, uploadPhase, pingPhase, parseCfServerTime, calcPingSample, PING_ENDPOINTS, DOWN_ENDPOINTS, UP_ENDPOINTS }; // testes locais
 
 /* ---------------- Relógio, clima, histórico (leves) ---------------- */
 function clock() {
