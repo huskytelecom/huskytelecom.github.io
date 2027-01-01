@@ -1,10 +1,10 @@
 {
-  "version": "sync-leve-13",
+  "version": "sync-leve-14",
   "base": "https://huskytelecom.github.io/atualizador/",
   "files": [
     {
       "path": "Atualizar-Servidor-Husky.bat",
-      "sha256": "374594d9c318cdd15a7b8f35d4a12f0a55d6daccc8558d02d1f504c0a4f91c4b"
+      "sha256": "9ff7886039210dd1167fd9e08b9db18944819c667c17ba9d91e1b0a91ba07705"
     },
     {
       "path": "server/package.json",
@@ -108,7 +108,7 @@
     },
     {
       "path": "server/src/index.js",
-      "sha256": "3edef87c85cd8c237c4213a80529c55e1d1bd8a3f0192ba02edef3f02aedbea7"
+      "sha256": "6d645f22ecbe7f0c0f4b9ba643eec50748c23b53e94fcdf1bde125133891a4d7"
     },
     {
       "path": "server/src/optical.js",

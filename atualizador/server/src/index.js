@@ -60,7 +60,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-13";
+const SERVER_VERSION = "sync-leve-14";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -3794,7 +3794,7 @@ function validateProxyTarget(body, defaults = {}) {
 }
 
 /**
- * Porta da sessao (sync-leve-13): o app manda a porta explicita,
+ * Porta da sessao (sync-leve-14): o app manda a porta explicita,
  * mas nao diz se foi toque do Socram ou troca automatica depois de
  * pagina branca. Regra segura: 80 sempre; 8080/443 so quando o
  * teste do aparelho (check_client) provou aquela porta neste IP
@@ -3803,10 +3803,12 @@ function validateProxyTarget(body, defaults = {}) {
  * portas se a 80 recusou conexao de verdade. Sem prova, pedido
  * 8080/443 vira 80 em vez de pular a toa.
  */
-function chooseProxySessionPort(requestedPort, client, nowMs = Date.now()) {
-  // Socram confirmou no real: app troca de porta sem esperar carregar.
-  // Servidor trava tudo na 80, mesmo se app pedir 8080/443 ou teste
-  // antigo tiver gravado outra porta. UI pode mostrar outra, alvo e 80.
+function chooseProxySessionPort(requestedPort, client, nowMs = Date.now(), manual = false) {
+  // App troca sozinho sem esperar: troca rapida vira 80.
+  // Socram tocando na porta depois de esperar = manual, respeita.
+  if (manual && [80, 8080, 443].includes(requestedPort)) {
+    return { port: requestedPort, scheme: proxySchemeForPort(requestedPort) };
+  }
   return { port: 80, scheme: "http" };
 }
 
@@ -4986,7 +4988,20 @@ async function handleCreateProxySession(request, env, db) {
   const requested = validateProxyTarget(body);
   const client = await getClientById(db, clientId);
   if (!client) throw new HttpError(404, "cliente não encontrado", "cliente_nao_encontrado");
-  const { port, scheme } = chooseProxySessionPort(requested.port, client);
+  let manualPort = false;
+  if (requested.port !== 80) {
+    const previous = await one(db,
+      `SELECT created_at FROM router_proxy_sessions
+        WHERE owner_device_id = ? AND client_id = ?
+        ORDER BY created_at DESC LIMIT 1`,
+      auth.deviceId, client.id);
+    const previousMs = previous?.created_at ? Date.parse(previous.created_at) : NaN;
+    // Troca automatica do app acontece logo apos abrir, sem esperar
+    // carregar. Toque do Socram vem depois de esperar: 20s ou mais
+    // desde a abertura anterior = manual.
+    manualPort = Number.isFinite(previousMs) && Date.now() - previousMs >= 20000;
+  }
+  const { port, scheme } = chooseProxySessionPort(requested.port, client, Date.now(), manualPort);
   const targetIp = validProxyTargetIp(client.current_ip);
   if (effectiveStatus(client) !== "online" || !targetIp) {
     throw new HttpError(409,
@@ -5634,7 +5649,7 @@ function proxyBodyLooksLikeHtml(bytes) {
 }
 
 /**
- * Corpo cru que NAO pode virar sucesso 200 (sync-leve-13): o app
+ * Corpo cru que NAO pode virar sucesso 200 (sync-leve-14): o app
  * cacheia asset 200 e a pagina fica so com o topo, miolo branco,
  * e recarregar repete o erro guardado. Devolve a mensagem de
  * erro simples, ou null se o corpo pode seguir.
@@ -5670,7 +5685,7 @@ function proxyRawBodyError(row, bodyBytes, truncated) {
 
 /**
  * Codigo HTTP que a RB capturou no fetch (header novo do
- * husky-proxy.rsc sync-leve-13). RB antiga nao manda: fica 0 e o
+ * husky-proxy.rsc sync-leve-14). RB antiga nao manda: fica 0 e o
  * comportamento antigo (200 sintetizado) continua. So erro
  * (>= 400) e propagado para o app; 206 de Range remontado e 3xx
  * com corpo seguem como 200, como antes.
@@ -5706,7 +5721,7 @@ async function proxyMaybeDecompress(bytes) {
 }
 
 /**
- * Montagem de pedacos (sync-leve-13): indice fora de sequencia ou
+ * Montagem de pedacos (sync-leve-14): indice fora de sequencia ou
  * pedaco repetido (roteador ignorou Range e devolveu o comeco de
  * novo) nunca vira sucesso. Pedaco grande identico a outro pedaco
  * grande e duplicacao, nao conteudo real de pagina de roteador.
@@ -5944,7 +5959,7 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   }
   const bodyBytes = decompressed;
   const truncated = resultKind === "truncated";
-  // sync-leve-13: asset/frame vazio, HTML no lugar de JS/CSS ou
+  // sync-leve-14: asset/frame vazio, HTML no lugar de JS/CSS ou
   // JS/CSS cortado vira erro visivel, nunca 200 cacheavel no app.
   const rawBodyError = proxyRawBodyError(row, bodyBytes, truncated);
   if (rawBodyError) {
