@@ -48,8 +48,15 @@
 
   /* Velocímetro: UM canvas só. A parte parada (trilha, escala) é desenhada
      uma vez numa camada fora da tela; por quadro só arco + ponteiro + número. */
-  .gauge-wrap{width:min(88vw,400px);aspect-ratio:1;margin:clamp(10px,2.5vh,24px) auto 0}
+  .gauge-wrap{position:relative;width:min(88vw,400px);aspect-ratio:1;margin:clamp(10px,2.5vh,24px) auto 0;contain:layout paint}
   canvas#gauge{display:block;width:100%;height:100%}
+  .gauge-arc{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .needle{position:absolute;left:63.2%;top:50%;width:25.1%;height:2.2%;background:#eaf6ff;
+    clip-path:polygon(0 0,100% 50%,0 100%);transform-origin:0 50%;will-change:transform;pointer-events:none}
+  .gauge-phase,.gauge-num,.gauge-unit{position:absolute;left:0;right:0;text-align:center;pointer-events:none}
+  .gauge-phase{top:24%;color:var(--cyan);font-size:clamp(.72rem,3.4vw,.95rem);font-weight:800;letter-spacing:.08em}
+  .gauge-num{top:50%;transform:translateY(-50%);font-size:clamp(3.4rem,17vw,5.1rem);font-weight:300;line-height:1;font-variant-numeric:tabular-nums}
+  .gauge-unit{top:68%;color:var(--muted);font-size:clamp(.72rem,3.4vw,.95rem);font-weight:700}
   .status{min-height:1.5rem;margin:2px 0 12px;color:var(--muted);text-align:center}
   .status.error{color:#ff8a8a}
   .results{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -108,6 +115,17 @@
 
   <section class="gauge-wrap" aria-label="Velocidade atual">
     <canvas id="gauge" role="img" aria-label="Velocímetro"></canvas>
+    <svg class="gauge-arc" viewBox="0 0 400 400" aria-hidden="true">
+      <defs><linearGradient id="arcGrad" x1="0" y1="1" x2="1" y2="0">
+        <stop offset="0" stop-color="#1a8cff"/><stop offset=".55" stop-color="#2fd4ff"/><stop offset="1" stop-color="#2fe6a8"/>
+      </linearGradient></defs>
+      <circle id="gaugeArc" cx="200" cy="200" r="176" fill="none" stroke="url(#arcGrad)"
+        stroke-width="15" stroke-linecap="round" transform="rotate(135 200 200)"/>
+    </svg>
+    <div id="needle" class="needle" aria-hidden="true"></div>
+    <div id="gaugePhase" class="gauge-phase">PRONTO</div>
+    <div id="gaugeNum" class="gauge-num">0,00</div>
+    <div id="gaugeUnit" class="gauge-unit">Mbps</div>
   </section>
 
   <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
@@ -171,34 +189,42 @@ function netDiag(line) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const median = a => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
-/* Medidor por amostras; final nunca divide pelo tempo parado. */
+/* Medidor por amostras. Ao vivo e no final vale a maior velocidade
+   REAL medida numa janela de 1 segundo (bytes de verdade / tempo de
+   verdade): por isso o número só sobe durante a fase e o resultado
+   nunca fica abaixo do que já apareceu na tela. Sem inventar: janela
+   menor que 350 ms não conta (evita espinho de rajada). */
 function makeMeter(durationMs, onLive) {
   const t0 = performance.now();
-  let total = 0, first = 0, last = 0, ema = 0, timer = 0;
-  const samples = [];
-  function rate(t, win) {
-    if (samples.length < 2) return 0;
+  let total = 0, first = 0, last = 0, timer = 0, best = 0;
+  const samples = []; // [tempo, bytes acumulados], no máximo 1 a cada 50 ms
+  function windowRate(b) {
+    // taxa da janela de 1 s que termina na amostra b
     let a = samples[0];
-    for (let i = samples.length - 1; i >= 0; i--) { a = samples[i]; if (samples[i][0] <= t - win) break; }
-    const b = samples[samples.length - 1];
-    return b[0] > a[0] ? (b[1] - a[1]) * 8 / ((b[0] - a[0]) / 1000) / 1e6 : 0;
+    for (let i = samples.length - 1; i >= 0; i--) {
+      if (samples[i][0] <= b[0] - 1000) { a = samples[i]; break; }
+      a = samples[i];
+    }
+    const dt = (b[0] - a[0]) / 1000;
+    return dt >= 0.35 && b[1] > a[1] ? (b[1] - a[1]) * 8 / dt / 1e6 : 0;
   }
   return {
     start() {
       timer = setInterval(() => {
-        if (!first) return;
-        const raw = rate(performance.now(), 1000);
-        ema = ema ? ema + (raw - ema) * 0.4 : raw;
-        onLive(ema);
-      }, 100);
+        if (samples.length < 2) return;
+        const cur = windowRate(samples[samples.length - 1]);
+        if (cur > best) { best = cur; onLive(best); } // só sobe
+      }, 50);
     },
     add(n) {
       const t = performance.now();
       if (!first) first = t;
       last = t; total += n;
       if (!samples.length || t - samples[samples.length - 1][0] >= 50) samples.push([t, total]);
+      else { samples[samples.length - 1][0] = t; samples[samples.length - 1][1] = total; }
     },
     get total() { return total; },
+    get best() { return best; },
     get elapsed() { return performance.now() - t0; },
     shouldStop() {
       const e = performance.now() - t0;
@@ -207,13 +233,15 @@ function makeMeter(durationMs, onLive) {
     done() {
       clearInterval(timer);
       if (!total || !first) return 0;
+      // maior janela real de 1 s da fase inteira
+      let v = best;
+      for (const b of samples) v = Math.max(v, windowRate(b));
+      // média sustentada depois da rampa de 1 s também é real; vale a maior
       let a = null;
       for (const sm of samples) if (sm[0] - first >= 1000) { a = sm; break; }
-      let v = 0;
-      if (a && last > a[0] && total > a[1]) v = (total - a[1]) * 8 / ((last - a[0]) / 1000) / 1e6;
-      else if (last > first) v = total * 8 / ((last - first) / 1000) / 1e6;
-      if (!(v > 0)) v = ema;
-      if (!(v > 0)) v = total * 8 / Math.max(1, (last - first) / 1000) / 1e6;
+      if (a && last > a[0] && total > a[1])
+        v = Math.max(v, (total - a[1]) * 8 / ((last - a[0]) / 1000) / 1e6);
+      if (!(v > 0) && last > first) v = total * 8 / ((last - first) / 1000) / 1e6;
       return v;
     }
   };
@@ -230,10 +258,11 @@ function xhrDownload(ep, meter, state) {
       if (state.dead || meter.shouldStop()) return finish();
       xhr = new XMLHttpRequest(); loaded = 0;
       xhr.open('GET', ep.url(), true);
+      xhr.responseType = 'arraybuffer'; // sem decodificar: não trava a tela
       xhr.onprogress = e => {
         const d = e.loaded - loaded; loaded = e.loaded;
         if (d > 0) { meter.add(d); state.bytes += d; state.lastByte = performance.now(); }
-        if (loaded >= 16e6 && !meter.shouldStop() && !state.dead) { xhr.abort(); open(); }
+        if (loaded >= 8e6 && !meter.shouldStop() && !state.dead) { xhr.abort(); open(); }
         else if (meter.shouldStop()) state.abort();
       };
       xhr.onload = () => {
@@ -251,8 +280,10 @@ function xhrDownload(ep, meter, state) {
 }
 
 async function downloadPhase(onLive, endpoints, durationMs, stallMs) {
+  let shownBest = 0;
+  const live = v => { if (v > shownBest) { shownBest = v; onLive(v); } };
   for (const ep of (endpoints || DOWN_ENDPOINTS)) {
-    const meter = makeMeter(durationMs || 8000, onLive);
+    const meter = makeMeter(durationMs || 8000, live);
     const states = [{ bytes: 0, status: 0, error: '', lastByte: 0 }, { bytes: 0, status: 0, error: '', lastByte: 0 }];
     meter.start();
     const t0 = performance.now();
@@ -265,16 +296,15 @@ async function downloadPhase(onLive, endpoints, durationMs, stallMs) {
     }
     states.forEach(st => { st.dead = true; st.abort && st.abort(); });
     await Promise.race([Promise.all(conns), sleep(500)]);
-    const mbps = meter.done();
+    const mbps = Math.max(meter.done(), shownBest);
     const err = states.map(st => st.error).filter(Boolean)[0] || '';
     const status = states.map(st => st.status).filter(Boolean)[0] || 0;
     netDiag(`Download · ${ep.name}: ${(meter.total / 1e6).toFixed(1)} MB` +
       (status ? ` · HTTP ${status}` : '') + (err ? ` · ${err}` : '') +
       (mbps > 0 ? ` · ${mbps.toFixed(1)} Mbps` : ' · zerou, tentando reserva…'));
     if (mbps > 0 && meter.total >= 500000) return mbps;
-    onLive(0);
   }
-  return 0;
+  return shownBest;
 }
 
 function xhrUpload(ep, meter, state, payload) {
@@ -302,8 +332,10 @@ function xhrUpload(ep, meter, state, payload) {
 
 async function uploadPhase(onLive, endpoints, durationMs, stallMs) {
   const payload = new Blob([new Uint8Array(8e6)], { type: 'application/octet-stream' });
+  let shownBest = 0;
+  const live = v => { if (v > shownBest) { shownBest = v; onLive(v); } };
   for (const ep of (endpoints || UP_ENDPOINTS)) {
-    const meter = makeMeter(durationMs || 8000, onLive);
+    const meter = makeMeter(durationMs || 8000, live);
     const states = [{}, {}];
     meter.start();
     const t0 = performance.now();
@@ -315,14 +347,13 @@ async function uploadPhase(onLive, endpoints, durationMs, stallMs) {
     }
     states.forEach(st => { st.dead = true; st.abort && st.abort(); });
     await Promise.race([Promise.all(conns), sleep(500)]);
-    const mbps = meter.done();
+    const mbps = Math.max(meter.done(), shownBest);
     const err = states.map(st => st.error).filter(Boolean)[0] || '';
     netDiag(`Upload · ${ep.name}: ${(meter.total / 1e6).toFixed(1)} MB` +
       (err ? ` · ${err}` : '') + (mbps > 0 ? ` · ${mbps.toFixed(1)} Mbps` : ' · zerou, tentando reserva…'));
     if (mbps > 0 && meter.total >= 500000) return mbps;
-    onLive(0);
   }
-  return 0;
+  return shownBest;
 }
 
 async function pingPhase(onLive) {
