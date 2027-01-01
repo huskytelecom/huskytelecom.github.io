@@ -1,7 +1,7 @@
 {
-  "versionCode": 57,
-  "versionName": "5.0.7",
-  "apkUrl": "https://muse.ai/files/1529436480252663/1927257508632490/i1jyzyidpo0e0lzl61k27ngv/HuskyApp-5.0.7.apk",
-  "sha256": "4d5c74ccc9aef74a982938263726fb68729145f7a913b53d319dd54474cb3003",
-  "notes": "Dashboard no layout aprovado, icones vetoriais consistentes e interface polida em todas as telas."
+  "versionCode": 58,
+  "versionName": "5.0.8",
+  "apkUrl": "https://muse.ai/files/1529436480252663/2236316810257442/6dk3pn1csfwt7vk5za5xgai4/HuskyApp-5.0.8.apk",
+  "sha256": "3b961f7b01a073d9d8197080ae649f71f59c38d5719862de0a408a32e1b783f4",
+  "notes": "App mais leve e profissional, tela de consumo nova e acesso remoto otimizado."
 }
