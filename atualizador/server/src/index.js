@@ -49,7 +49,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-19-remoto";
+const SERVER_VERSION = "sync-leve-20-remoto-rapido";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -3990,7 +3990,9 @@ function buildProxyHeadersString(headers, cookie, contentType, target) {
     if (refererPath) {
       parts.push(`Referer: ${target.scheme}://${target.host}:${target.port}${refererPath}`);
     }
-    if ((headers || []).some((h) => h.name === "x-husky-origin")) {
+    // POST de login (boaform) confere Origin/Referer: se veio
+    // Referer, Origin same-origin vai junto mesmo sem header Origin.
+    if ((headers || []).some((h) => h.name === "x-husky-origin") || refererPath) {
       parts.push(`Origin: ${target.scheme}://${target.host}:${target.port}`);
     }
   }
@@ -4674,7 +4676,7 @@ function proxyRequestView(row) {
     error: row.error_code
       ? { code: row.error_code, message: row.error_message || row.error_code }
       : null,
-    ...(inFlight ? { pollAfterMs: 50 } : {}),
+    ...(inFlight ? { pollAfterMs: 25 } : {}),
   };
 }
 
@@ -4888,6 +4890,42 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
   // NUNCA vai pra RB/roteador. Atualiza a sessao e devolve redirect
   // pronto pra raiz na porta nova. Troca automatica do app nao usa
   // este caminho e continua virando 80 (regra da criacao de sessao).
+  // Favicon NUNCA vai pra RB/roteador: pendurava a fila (roteador
+  // fraco ignora .ico) e virava o "erro principal" no app mesmo com
+  // a pagina carregada. Responde 204 vazio na hora, sem enfileirar.
+  if (method === "GET" && /(^|\/)favicon\.ico$/i.test(path)) {
+    const nowMs = Date.now();
+    const id = crypto.randomUUID();
+    const createdAt = new Date(nowMs).toISOString();
+    await runBatch(db, [
+      stmt(db,
+        `INSERT INTO router_proxy_requests
+           (id, session_id, seq, method, scheme, port, path, query,
+            request_headers_json, status, attempts, response_status,
+            response_headers_json, response_content_length,
+            received_bytes, chunks_received, created_at, completed_at,
+            expires_at, result_expires_at)
+         VALUES (?, ?,
+            (SELECT COALESCE(MAX(seq), 0) + 1 FROM router_proxy_requests
+              WHERE session_id = ?),
+            'GET', ?, ?, ?, ?, NULL, 'done', 0, 204, ?, 0,
+            0, 0, ?, ?, ?, ?)`,
+        id, session.id, session.id, scheme, port, path, query,
+        JSON.stringify([
+          { name: "content-type", value: "image/x-icon" },
+          { name: "cache-control", value: "private, max-age=86400" },
+        ]),
+        createdAt, createdAt,
+        new Date(nowMs + PROXY_REQUEST_TTL_MS).toISOString(),
+        new Date(nowMs + PROXY_RESULT_GRACE_MS).toISOString()),
+    ]);
+    const row = await one(db,
+      "SELECT * FROM router_proxy_requests WHERE id = ?", id);
+    return json({
+      ok: true, serverVersion: SERVER_VERSION,
+      request: proxyRequestView(row),
+    }, 202);
+  }
   const menuPort = path.match(/^\/__husky_porta\/(80|8080|443)$/);
   if (menuPort && method === "GET") {
     const newPort = Number(menuPort[1]);
@@ -4970,8 +5008,13 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
   const createdAt = new Date(nowMs).toISOString();
   // Prazo do request: 120s, sem passar de 30s depois do fim da
   // sessão (só para terminar o que já foi entregue à RB).
+  // Prazo por tipo: imagem/fonte nao segura a fila por 120s;
+  // CSS/JS 45s; pagina/login/POST mantem o prazo cheio.
+  const ttlMs = /\.(?:png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|eot|avif|bmp)$/i.test(path)
+    ? 25000
+    : /\.(?:css|m?js)$/i.test(path) ? 45000 : PROXY_REQUEST_TTL_MS;
   const expiresAt = new Date(Math.min(
-    nowMs + PROXY_REQUEST_TTL_MS,
+    nowMs + ttlMs,
     Date.parse(session.expires_at) + PROXY_LEASE_MS)).toISOString();
   const insertedRequest = await run(db,
     `INSERT INTO router_proxy_requests
@@ -5131,6 +5174,7 @@ async function claimNextProxyRequest(db) {
                    AND r.method = 'GET' AND r.chunks_received = 0))
         ORDER BY
           CASE
+            WHEN lower(r.path) LIKE '%/favicon.ico' OR lower(r.path) = 'favicon.ico' THEN 9
             WHEN r.method = 'POST' THEN 0
             WHEN r.path = '/' OR r.path LIKE '%/'
               OR lower(r.path) LIKE '%.htm' OR lower(r.path) LIKE '%.html'

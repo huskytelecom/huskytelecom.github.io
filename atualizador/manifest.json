@@ -1,10 +1,10 @@
 {
-  "version": "sync-leve-19-remoto",
+  "version": "sync-leve-20-remoto-rapido",
   "base": "https://huskytelecom.github.io/atualizador/",
   "files": [
     {
       "path": "Atualizar-Servidor-Husky.bat",
-      "sha256": "aa3c2d37da9ff0ac9c5ad3f05823b32a732e8ca1b3de9941be24e00d205d021a"
+      "sha256": "5f41f05ca94e651f762912e17bf2f90111f939682660fc4fc74dc82ed6f02b5e"
     },
     {
       "path": "server/package.json",
@@ -112,7 +112,7 @@
     },
     {
       "path": "server/src/index.js",
-      "sha256": "e6f49334ddeb4c83e774cddc060ce4bb213105de2fc543fb3757a0e08d36ffa6"
+      "sha256": "f272c978a9e0f42a907abf00de6957cb2421ff8d090e90f96c73bfcf66f6e8dc"
     },
     {
       "path": "server/src/optical.js",
