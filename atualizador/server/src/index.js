@@ -60,7 +60,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-16";
+const SERVER_VERSION = "sync-leve-17";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -3957,6 +3957,14 @@ function proxyRefererPath(value) {
   const local = v.match(
     /^https?:\/\/(?:127\.0\.0\.1:\d+|husky-proxy\.invalid)(?:\/[^/]+)?\/(?:80|8080|443)\/(?:http|https)(\/.*)?$/i);
   if (local) return (local[1] || "/").slice(0, 2048);
+  // App novo 5.0.x: pagina em 127.0.0.1:porta/token/ e asset em
+  // /token/css/x.css (sem /80/http). Sem isto o Referer caia, o
+  // TP-Link real nao entregava CSS/JS (timeout) e o miolo ficava
+  // branco. Provado no real 2027-01-01: sem Referer 0/13 assets,
+  // com Referer 11/13.
+  const tokenLocal = v.match(
+    /^https?:\/\/127\.0\.0\.1:\d+\/[^/]+(\/.*)?$/i);
+  if (tokenLocal) return (tokenLocal[1] || "/").slice(0, 2048);
   const proxy = v.match(
     /^https?:\/\/husky-proxy\.invalid\/(?:80|8080|443)\/(?:http|https)(\/.*)?$/i);
   if (proxy) return (proxy[1] || "/").slice(0, 2048);
