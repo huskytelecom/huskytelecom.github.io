@@ -154,7 +154,7 @@
       padding: 42px;
     }
 
-    .phase {
+    .phase { transform: translateY(-72px);
       min-height: 1.25rem;
       color: var(--cyan);
       font-size: .82rem;
@@ -395,7 +395,7 @@
   <script type="module">
     import SpeedTest from '../speedtest.js';
 
-    const $ = (id) => document.getElementById(id); const PAGE_VERSION = '2026-12-31-8';
+    const $ = (id) => document.getElementById(id); const PAGE_VERSION = '2026-12-31-9';
     const startButton = $('start');
     const status = $('status');
     const phase = $('phase');
