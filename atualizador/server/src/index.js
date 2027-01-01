@@ -60,7 +60,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-15";
+const SERVER_VERSION = "sync-leve-16";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -5222,11 +5222,16 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
   // Request nao pula de porta sozinho: vale a porta da sessao, ou
   // outra so se provada pelo teste do aparelho (mesma regra da
   // criacao). Sem isso, asset pediria 8080 numa sessao forcada 80.
-  const reqClient = await getClientById(db, session.client_id);
-  const { port, scheme } = requestedTarget.port === session.port
-    ? requestedTarget
-    : chooseProxySessionPort(requestedTarget.port, reqClient);
-  const path = validateProxyPath(body.path);
+  // sync-leve-16: porta da sessao manda. App novo 5.0.0 mandava o
+  // caminho do frame com prefixo /80/http/ e o roteador respondia
+  // vazio/404: topo carregava, miolo branco. Tira o prefixo aqui
+  // tambem (trava extra) e nunca pula de porta por request solto;
+  // porta so muda na criacao da sessao ou no menu __husky_porta.
+  const { port, scheme } = { port: session.port, scheme: session.scheme };
+  const rawPath = typeof body.path === "string"
+    ? body.path.replace(/^\/(80|8080|443)\/(http|https)(?=\/|$)/, "") || "/"
+    : body.path;
+  const path = validateProxyPath(rawPath);
   const query = validateProxyQuery(body.query);
   // Menu tres tracinhos: toque do Socram na porta. Intercepta aqui,
   // NUNCA vai pra RB/roteador. Atualiza a sessao e devolve redirect
