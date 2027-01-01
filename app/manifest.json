@@ -1,7 +1,7 @@
 {
-  "versionCode": 53,
-  "versionName": "5.0.3",
-  "apkUrl": "https://muse.ai/files/1529436480252663/1521529103260647/gh4rgz1uhmsuzzw3chzpv1e8/HuskyApp-5.0.3.apk",
-  "sha256": "1749bf8e27018eca447db791ad85b8af00bcf623826ccd4e71356c09f3572a86",
-  "notes": "Aba de Vencimentos, menu inferior com ícones e topo sem sobreposição."
+  "versionCode": 55,
+  "versionName": "5.0.5",
+  "apkUrl": "https://muse.ai/files/1529436480252663/5609790475913102/12o6lfn7sam2ntjqbjb4pcdd/HuskyApp-5.0.5.apk",
+  "sha256": "2e15fc8a1479354a24ee5a0ee4aaac9dfd4385bd4c568b67034deada25efa168",
+  "notes": "Dashboard profissional sem cortes: ações rápidas 2x2, menu inferior inteiro e cards de cliente em duas linhas."
 }
