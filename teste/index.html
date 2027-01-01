@@ -80,10 +80,6 @@
   .pill{display:inline-flex;align-items:center;gap:10px;padding:12px 22px;border:1px solid var(--line);
     border-radius:999px;color:#dceeff;background:var(--panel);font-size:.95rem;text-decoration:none}
   .pill strong{color:#fff;letter-spacing:.14em}
-  .diag{margin-top:10px;color:#5f7d95;font-size:.72rem;font-variant-numeric:tabular-nums}
-  .netdiag{margin:-4px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--muted);font-size:.78rem;line-height:1.55;text-align:left;white-space:pre-wrap;word-break:break-word}
-  .netdiag[hidden]{display:none}
-  .netdiag b{color:#bdefff}
   @media (max-width:390px){.badge{display:none}.results{gap:7px}}
 </style>
 </head>
@@ -111,7 +107,6 @@
   </section>
 
   <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
-  <div id="netdiag" class="netdiag" hidden></div>
 
   <section class="results" aria-label="Resultados">
     <article id="pingCard" class="result"><div class="rlabel">Ping</div><div id="ping" class="rvalue">—</div><div class="runit">ms</div></article>
@@ -129,14 +124,12 @@
 
   <footer>
     <a class="pill" href="../apps/"><span>Feito pelo <strong>BETOVI</strong></span><span aria-hidden="true">›</span></a>
-    <div id="diag" class="diag" aria-hidden="true"></div>
   </footer>
 </main>
 
 <script>
 'use strict';
-/* Husky teste v3: XHR onprogress + servidores reserva + diagnóstico
-   visível. Velocímetro independente em requestAnimationFrame (60fps),
+/* Husky teste: XHR onprogress + servidores reserva. Velocímetro independente em requestAnimationFrame (60fps),
    número contínuo com física de aceleração/freio, sem pular. */
 
 const $ = id => document.getElementById(id);
@@ -148,8 +141,8 @@ const params = new URLSearchParams(location.search);
    fetch stream dentro de Worker, 6 conexões) voltava 0 byte — bloqueio/
    limite do endpoint grande ou do stream no Worker, não falta de rede.
    Estratégia nova: XHR com onprogress (o jeito do LibreSpeed), só 2
-   conexões, vários servidores reserva testados um a um, e diagnóstico
-   visível de cada tentativa. Se um servidor zerar, troca sozinho. */
+   conexões e vários servidores reserva testados um a um.
+   Se um servidor zerar, troca sozinho. */
 const CF = 'https://speed.cloudflare.com';
 const DOWN_ENDPOINTS = [
   { name: 'Cloudflare', url: () => CF + '/__down?bytes=100000000&r=' + Math.random() },
@@ -161,13 +154,6 @@ const UP_ENDPOINTS = [
   { name: 'Cloudflare', url: () => CF + '/__up?r=' + Math.random() },
   { name: 'Atlanta (reserva)', url: () => 'https://atl.speedtest.clouvider.net/backend/empty.php?cors=true&r=' + Math.random() }
 ];
-const diagLines = [];
-function netDiag(line) {
-  if (line) diagLines.push(line);
-  const el = $('netdiag');
-  el.hidden = false;
-  el.textContent = diagLines.join('\n');
-}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const median = a => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
@@ -281,9 +267,6 @@ async function downloadPhase(onLive, endpoints, durationMs, stallMs) {
     const mbps = Math.max(meter.done(), shownBest);
     const err = states.map(st => st.error).filter(Boolean)[0] || '';
     const status = states.map(st => st.status).filter(Boolean)[0] || 0;
-    netDiag(`Download · ${ep.name}: ${(meter.total / 1e6).toFixed(1)} MB` +
-      (status ? ` · HTTP ${status}` : '') + (err ? ` · ${err}` : '') +
-      (mbps > 0 ? ` · ${mbps.toFixed(1)} Mbps` : ' · zerou, tentando reserva…'));
     if (mbps > 0 && meter.total >= 500000) return mbps;
   }
   return shownBest;
@@ -331,8 +314,6 @@ async function uploadPhase(onLive, endpoints, durationMs, stallMs) {
     await Promise.race([Promise.all(conns), sleep(500)]);
     const mbps = Math.max(meter.done(), shownBest);
     const err = states.map(st => st.error).filter(Boolean)[0] || '';
-    netDiag(`Upload · ${ep.name}: ${(meter.total / 1e6).toFixed(1)} MB` +
-      (err ? ` · ${err}` : '') + (mbps > 0 ? ` · ${mbps.toFixed(1)} Mbps` : ' · zerou, tentando reserva…'));
     if (mbps > 0 && meter.total >= 500000) return mbps;
   }
   return shownBest;
@@ -694,8 +675,6 @@ async function runTest() {
     setTarget(results.download);
     await settleShown(); // conta um a um até o resultado da fase
     setCard('download', results.download > 0 ? fmt(results.download) : '—');
-    if (!(results.download > 0))
-      netDiag('Download falhou em todos os servidores. Manda print deste diagnóstico.');
 
     await phaseUI('upload', '↑ UPLOAD', '3 de 3 — medindo o upload…', 'Mbps');
     results.upload = await uploadPhase(v => setTarget(v));
@@ -704,7 +683,6 @@ async function runTest() {
     setCard('upload', results.upload > 0 ? fmt(results.upload) : '—');
     await finish(results);
   } catch (err) {
-    netDiag('Erro: ' + String(err && err.message || err));
     fail();
   }
 }
@@ -729,10 +707,8 @@ async function finish(m) {
     saveHistory(m);
   } else {
     statusEl.classList.add('error');
-    statusEl.textContent = 'Um servidor não respondeu. Olha o diagnóstico abaixo e manda print.';
+    statusEl.textContent = 'Não deu para medir agora. Confira a conexão e tente de novo.';
   }
-  $('diag').textContent =
-    `quadros ${frames} · travadas >50ms: ${longFrames} · maior pausa ${Math.round(maxGap)}ms`;
   startBtn.disabled = false;
   startBtn.textContent = 'Testar novamente';
   wake();
@@ -758,9 +734,6 @@ startBtn.addEventListener('click', () => {
   shown = 0; velocity = 0; target = 0; targetRaw = 0; monotonic = false;
   mode = 'idle'; activePhase = null; pingValue = null; transition = null; settleWaiter = null;
   frames = 0; longFrames = 0; maxGap = 0; counting = true;
-  diagLines.length = 0;
-  $('netdiag').hidden = true; $('netdiag').textContent = '';
-  $('diag').textContent = '';
   statusEl.classList.remove('error');
   startBtn.disabled = true;
   startBtn.textContent = 'Testando…';
