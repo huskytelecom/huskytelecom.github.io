@@ -26,7 +26,7 @@
   html,body{margin:0}
   body{
     min-height:100svh;color:var(--text);
-    background:radial-gradient(60rem 34rem at 50% -12%,#123452 0%,var(--bg) 62%);
+    background:radial-gradient(58rem 32rem at 50% -14%,#17456e 0%,#0c2138 42%,var(--bg) 68%);
   }
   main{width:min(100%,560px);margin:0 auto;min-height:100svh;display:flex;flex-direction:column;
     padding:max(14px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom))}
@@ -48,7 +48,8 @@
 
   /* Velocímetro: UM canvas só. A parte parada (trilha, escala) é desenhada
      uma vez numa camada fora da tela; por quadro só arco + ponteiro + número. */
-  .gauge-wrap{position:relative;width:min(88vw,400px);aspect-ratio:1;margin:clamp(10px,2.5vh,24px) auto 0;contain:layout paint}
+  .gauge-wrap{position:relative;width:min(90vw,408px);aspect-ratio:1;margin:clamp(8px,2.2vh,22px) auto 0;contain:layout paint}
+  .gauge-wrap::before{content:"";position:absolute;inset:4.5%;border-radius:50%;background:radial-gradient(circle at 50% 38%,rgba(47,212,255,.10),rgba(47,212,255,0) 58%);pointer-events:none}
   canvas#gauge{display:block;width:100%;height:100%}
   .status{min-height:1.5rem;margin:2px 0 12px;color:var(--muted);text-align:center;transition:color .35s ease,opacity .35s ease}
   .status.error{color:#ff8a8a}
@@ -61,7 +62,7 @@
   .rvalue{margin-top:7px;font-size:clamp(1.4rem,7vw,1.95rem);font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
   .runit{margin-top:5px;color:var(--muted);font-size:.78rem;font-weight:700}
   button{width:100%;margin-top:16px;border:0;border-radius:999px;padding:16px 24px;color:#032033;
-    background:linear-gradient(90deg,var(--cyan),var(--green));font:inherit;font-size:1.08rem;font-weight:950;cursor:pointer;
+    background:linear-gradient(90deg,#25c8ff,var(--cyan) 38%,var(--green));box-shadow:0 10px 28px rgba(47,212,255,.16),inset 0 1px 0 rgba(255,255,255,.35);font:inherit;font-size:1.08rem;font-weight:950;cursor:pointer;transition:transform .18s ease,opacity .18s ease}
     -webkit-tap-highlight-color:transparent}
   button:active{transform:scale(.985)}
   button:disabled{cursor:wait;opacity:.65}
@@ -358,16 +359,25 @@ function buildStatic() {
   const dpr = canvas.width / W;
   c.scale(dpr, dpr);
   // miolo levemente mais claro, igual painel do Speedtest
-  const bg = c.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.05);
-  bg.addColorStop(0, '#10273d');
+  const bg = c.createRadialGradient(cx, cy - R * 0.22, R * 0.08, cx, cy, R * 1.08);
+  bg.addColorStop(0, '#16334f');
+  bg.addColorStop(0.58, '#0e2439');
   bg.addColorStop(1, 'rgba(8,19,31,0)');
-  c.beginPath(); c.arc(cx, cy, R * 1.04, 0, Math.PI * 2);
+  c.beginPath(); c.arc(cx, cy, R * 1.05, 0, Math.PI * 2);
   c.fillStyle = bg; c.fill();
+  // vidro: anéis finos estáticos (desenhados 1x, custo zero por quadro)
+  for (const [rr, col, lw] of [[1.045,'rgba(125,211,252,.13)',1],[0.86,'rgba(125,211,252,.07)',1],[0.635,'rgba(125,211,252,.05)',1]]) {
+    c.beginPath(); c.arc(cx, cy, R * rr, 0, Math.PI * 2);
+    c.strokeStyle = col; c.lineWidth = lw; c.stroke();
+  }
+  // reflexo superior discreto
+  c.beginPath(); c.arc(cx, cy, R * 0.98, Math.PI * 1.08, Math.PI * 1.72);
+  c.strokeStyle = 'rgba(234,246,255,.10)'; c.lineWidth = R * 0.018; c.lineCap = 'round'; c.stroke();
   // trilha fina do arco
   c.beginPath();
   c.arc(cx, cy, R, START, START + SWEEP);
-  c.strokeStyle = '#1c344d';
-  c.lineWidth = R * 0.045;
+  c.strokeStyle = '#203d5a';
+  c.lineWidth = R * 0.042;
   c.lineCap = 'round';
   c.stroke();
   // anel de marcações (risquinhos) por fora do arco, estilo Speedtest
@@ -378,13 +388,13 @@ function buildStatic() {
     c.beginPath();
     c.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
     c.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
-    c.strokeStyle = major ? '#4d7295' : '#2a4763';
-    c.lineWidth = major ? 2.4 : 1.4;
+    c.strokeStyle = major ? '#6488a8' : '#2f4f6e';
+    c.lineWidth = major ? 2.2 : 1.25;
     c.lineCap = 'round';
     c.stroke();
   }
   // escala
-  c.fillStyle = '#7e9ab2';
+  c.fillStyle = '#8faec6';
   c.font = `600 ${Math.max(10, R * 0.068)}px system-ui,sans-serif`;
   c.textAlign = 'center'; c.textBaseline = 'middle';
   for (const m of MARKS) {
@@ -472,12 +482,18 @@ function draw() {
     ctx.globalAlpha = mode === 'ping' ? 0.55 + 0.45 * pulseK : 1;
     ctx.lineWidth = R * (mode === 'ping' ? 0.04 + 0.02 * pulseK : 0.05);
     ctx.stroke();
+    // núcleo claro do arco: sensação de luz sem shadowBlur
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, START, a);
+    ctx.strokeStyle = 'rgba(234,246,255,.34)';
+    ctx.lineWidth = Math.max(1, R * 0.012);
+    ctx.stroke();
     ctx.globalAlpha = 1;
     // marcações acesas até onde o ponteiro chegou; a última entra com
     // fade fracionário, sem "pop" de uma marcação pra outra
     const litF = f * 60;
     const lit = Math.floor(litF);
-    ctx.strokeStyle = '#2fd4ff';
+    ctx.strokeStyle = arcGrad;
     ctx.lineCap = 'round';
     for (let i = 0; i <= lit; i++) {
       const aTick = i < lit ? 1 : litF - lit;
@@ -495,14 +511,19 @@ function draw() {
     ctx.globalAlpha = 1;
   }
   // ponteiro elegante: haste fina do miolo até o arco + ponta luminosa
-  const px = Math.cos(a), py = Math.sin(a);
+  const px = Math.cos(a), py = Math.sin(a), qx = -py, qy = px;
+  const bw = R * 0.014; // base larga -> ponta fina (triângulo elegante)
   ctx.beginPath();
-  ctx.moveTo(cx + px * R * 0.52, cy + py * R * 0.52);
-  ctx.lineTo(cx + px * R * 0.94, cy + py * R * 0.94);
-  ctx.strokeStyle = 'rgba(234,246,255,.92)';
-  ctx.lineWidth = Math.max(2, R * 0.016);
-  ctx.lineCap = 'round';
-  ctx.stroke();
+  ctx.moveTo(cx + px * R * 0.50 + qx * bw, cy + py * R * 0.50 + qy * bw);
+  ctx.lineTo(cx + px * R * 0.95, cy + py * R * 0.95);
+  ctx.lineTo(cx + px * R * 0.50 - qx * bw, cy + py * R * 0.50 - qy * bw);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(234,246,255,.94)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx + px * R, cy + py * R, R * 0.072, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(47,212,255,.16)';
+  ctx.fill();
   ctx.beginPath();
   ctx.arc(cx + px * R, cy + py * R, R * 0.045, 0, Math.PI * 2);
   ctx.fillStyle = '#eaf6ff';
@@ -515,10 +536,10 @@ function draw() {
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.globalAlpha = displayAlpha;
   ctx.fillStyle = '#2fd4ff';
-  ctx.font = `800 ${Math.max(11, R * 0.082)}px system-ui,sans-serif`;
+  ctx.font = `800 ${Math.max(11, R * 0.078)}px system-ui,sans-serif`; try { ctx.letterSpacing = '2px'; } catch (e) {}
   ctx.fillText(displayLabel, cx, cy - R * 0.40);
   ctx.fillStyle = '#f2f8fd';
-  ctx.font = `200 ${R * 0.54}px Inter,system-ui,-apple-system,"Segoe UI",sans-serif`;
+  try { ctx.letterSpacing = '0px'; } catch (e) {} ctx.font = `200 ${R * 0.54}px Inter,system-ui,-apple-system,"Segoe UI",sans-serif`;
   // ping: ··· fixo respirando no ritmo do pulso (sem trocar de
   // quantidade de pontinhos); download/upload: inteiro um a um
   const centerText = frozenCenter != null ? frozenCenter : centerTextNow();
