@@ -1,18 +1,10 @@
 {
-  "version": "sync-leve-20-remoto-rapido",
+  "version": "sync-leve-21-login-boaform",
   "base": "https://huskytelecom.github.io/atualizador/",
   "files": [
     {
       "path": "Atualizar-Servidor-Husky.bat",
-      "sha256": "5f41f05ca94e651f762912e17bf2f90111f939682660fc4fc74dc82ed6f02b5e"
-    },
-    {
-      "path": "server/package.json",
-      "sha256": "923c38354f15edef5a1e4ff7da80dff597ebfa2d4e82b043d4bfbef8bbd2ad16"
-    },
-    {
-      "path": "server/wrangler.toml",
-      "sha256": "a5d89c4f3c0992d94c494aa21f9cbcdeabfafe812c435b5238d50712e933e9fe"
+      "sha256": "aa3c2d37da9ff0ac9c5ad3f05823b32a732e8ca1b3de9941be24e00d205d021a"
     },
     {
       "path": "server/migrations/0001_init.sql",
@@ -111,8 +103,12 @@
       "sha256": "3048809b8ab6a0dfb2ef8f952146c6856cc0306b25503beb44a94652798d76a0"
     },
     {
+      "path": "server/package.json",
+      "sha256": "923c38354f15edef5a1e4ff7da80dff597ebfa2d4e82b043d4bfbef8bbd2ad16"
+    },
+    {
       "path": "server/src/index.js",
-      "sha256": "f272c978a9e0f42a907abf00de6957cb2421ff8d090e90f96c73bfcf66f6e8dc"
+      "sha256": "4faeda47fd4e898244f78ff591ee3b4409ed324a1e18e78dafc147499646a1fa"
     },
     {
       "path": "server/src/optical.js",
@@ -125,6 +121,10 @@
     {
       "path": "server/src/push.js",
       "sha256": "2b9ea92cfb683e62a446f2a5611aba2823ad3f2b98ba5a039f0bb25aecb008d1"
+    },
+    {
+      "path": "server/wrangler.toml",
+      "sha256": "a5d89c4f3c0992d94c494aa21f9cbcdeabfafe812c435b5238d50712e933e9fe"
     }
   ]
 }

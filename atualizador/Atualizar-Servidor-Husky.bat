@@ -1,6 +1,6 @@
 @echo off
-title Atualizar servidor Husky sync-leve-20-remoto-rapido
-set "ESPERADO=sync-leve-20-remoto-rapido"
+title Atualizar servidor Husky sync-leve-19-remoto
+set "ESPERADO=sync-leve-19-remoto"
 set "BASE=%~dp0"
 set "SERVER=%BASE%server"
 

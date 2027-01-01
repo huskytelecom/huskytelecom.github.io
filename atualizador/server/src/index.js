@@ -49,7 +49,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-20-remoto-rapido";
+const SERVER_VERSION = "sync-leve-21-login-boaform";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -3987,13 +3987,16 @@ function buildProxyHeadersString(headers, cookie, contentType, target) {
   if (target) {
     const refererPath = (headers || [])
       .find((h) => h.name === "x-husky-referer-path")?.value || "";
+    const authority = (target.scheme === "http" && target.port === 80)
+      || (target.scheme === "https" && target.port === 443)
+      ? target.host : `${target.host}:${target.port}`;
     if (refererPath) {
-      parts.push(`Referer: ${target.scheme}://${target.host}:${target.port}${refererPath}`);
+      parts.push(`Referer: ${target.scheme}://${authority}${refererPath}`);
     }
     // POST de login (boaform) confere Origin/Referer: se veio
     // Referer, Origin same-origin vai junto mesmo sem header Origin.
     if ((headers || []).some((h) => h.name === "x-husky-origin") || refererPath) {
-      parts.push(`Origin: ${target.scheme}://${target.host}:${target.port}`);
+      parts.push(`Origin: ${target.scheme}://${authority}`);
     }
   }
   if (contentType) {
