@@ -1,7 +1,7 @@
 {
-  "versionCode": 60,
-  "versionName": "5.0.10",
-  "apkUrl": "https://muse.ai/files/1529436480252663/1750068593450076/j54ulosgzussczc48xszukhe/HuskyApp-5.0.10.apk",
-  "sha256": "59f541cef2f06caf4e8c858ab00578d2b8fd86f187589fe007456084fe79159f",
-  "notes": "Acesso remoto rapido: favicon ignorado, login boaform corrigido, assets com cache e prioridade."
+  "versionCode": 61,
+  "versionName": "5.0.11",
+  "apkUrl": "https://muse.ai/files/1529436480252663/1502985231247987/4qn2c7nlnxt1s1p8zrwc6epf/HuskyApp-5.0.11.apk",
+  "sha256": "79e620bc46a69cfbbc834e9494f398faa5a31020c51c246b73636f7cefbdcecd",
+  "notes": "Login boaform: senha com hash da pagina, Origin/Referer/Host sem :80, abertura mais rapida."
 }
