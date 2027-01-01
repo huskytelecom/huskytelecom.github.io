@@ -50,11 +50,13 @@
      uma vez numa camada fora da tela; por quadro só arco + ponteiro + número. */
   .gauge-wrap{position:relative;width:min(88vw,400px);aspect-ratio:1;margin:clamp(10px,2.5vh,24px) auto 0;contain:layout paint}
   canvas#gauge{display:block;width:100%;height:100%}
-  .status{min-height:1.5rem;margin:2px 0 12px;color:var(--muted);text-align:center}
+  .status{min-height:1.5rem;margin:2px 0 12px;color:var(--muted);text-align:center;transition:color .35s ease,opacity .35s ease}
   .status.error{color:#ff8a8a}
   .results{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-  .result{padding:12px 8px 10px;border:1px solid var(--line);border-radius:18px;background:var(--panel);text-align:center}
-  .result.active{border-color:var(--cyan)}
+  .result{padding:12px 8px 10px;border:1px solid var(--line);border-radius:18px;background:var(--panel);text-align:center;
+    transition:border-color .45s ease,box-shadow .45s ease,transform .45s ease,background-color .45s ease}
+  .result.active{border-color:var(--cyan);background:var(--panel2);box-shadow:0 0 0 1px rgba(47,212,255,.18),0 8px 24px rgba(26,140,255,.12);transform:translateY(-1px)}
+  @media (prefers-reduced-motion:reduce){.status,.result{transition:none}.result.active{transform:none}}
   .rlabel{color:var(--muted);font-size:.72rem;font-weight:900;letter-spacing:.11em;text-transform:uppercase}
   .rvalue{margin-top:7px;font-size:clamp(1.4rem,7vw,1.95rem);font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
   .runit{margin-top:5px;color:var(--muted);font-size:.78rem;font-weight:700}
@@ -419,12 +421,30 @@ let mode = 'idle';     // idle | ping | speed | transition | result
 let activePhase = null;
 let pingValue = null;  // ms final do ping (durante, centro mostra ···)
 let pulseValue = 0;    // ponteiro pulsando no ping (não é velocidade)
-let pulseStartT = null;
-let transition = null; // {from,to,start,dur,resolve} troca de fase suave
+let pulsePhase = 0;    // fase acumulada por dt: engasgo não teleporta o pulso
+let pulseElapsed = 0;  // entrada macia do pulso (fade-in do envelope)
+let pulseLevel = 1;    // acalma quando o ms aparece, antes de trocar de fase
+let pulseShape = 0;    // 0..1 da onda, reaproveitado no brilho/pontinhos
+let transition = null; // {from,to,start,dur,resolve,fadeOut} troca de fase suave
 let settleWaiter = null;
 let lastCardInt = -1;
 let phaseLabel = 'PRONTO';
 let unitLabel = 'Mbps';
+let displayLabel = 'PRONTO'; // texto do canvas (troca com fade, sem corte)
+let displayUnit = 'Mbps';
+let displayAlpha = 1;
+let displayFadeStart = null;
+let frozenCenter = null; // número da fase anterior some com fade na troca
+const smootherstep = k => { k = Math.min(1, Math.max(0, k)); return k * k * k * (k * (k * 6 - 15) + 10); };
+function centerTextNow() {
+  if (mode === 'ping') return pingValue == null ? '···' : String(Math.round(pingValue));
+  return mode === 'speed' ? String(Math.floor(shown)) : fmt(shown);
+}
+function setDisplay(label, unit) {
+  displayLabel = label; displayUnit = unit; frozenCenter = null;
+  displayAlpha = reduced ? 1 : 0; displayFadeStart = null; lastDrawn = -1;
+  wake();
+}
 let raf = 0, lastT = 0;
 let frames = 0, longFrames = 0, maxGap = 0, counting = false, lastDrawn = -1, lastPhase = '';
 
@@ -436,7 +456,7 @@ function draw() {
   const needle = mode === 'ping' ? pulseValue : shown;
   const f = frac(needle);
   const a = START + f * SWEEP;
-  const pulseK = mode === 'ping' ? (pulseValue - 10) / 22 : 0;
+  const pulseK = mode === 'ping' ? pulseShape * Math.min(1, pulseValue / 26) : 0;
   if (f > 0.001) {
     // brilho do arco (camada larga e transparente, sem shadowBlur pesado)
     ctx.beginPath();
@@ -453,20 +473,26 @@ function draw() {
     ctx.lineWidth = R * (mode === 'ping' ? 0.04 + 0.02 * pulseK : 0.05);
     ctx.stroke();
     ctx.globalAlpha = 1;
-    // marcações acesas até onde o ponteiro chegou
-    const lit = Math.floor(f * 60);
+    // marcações acesas até onde o ponteiro chegou; a última entra com
+    // fade fracionário, sem "pop" de uma marcação pra outra
+    const litF = f * 60;
+    const lit = Math.floor(litF);
     ctx.strokeStyle = '#2fd4ff';
     ctx.lineCap = 'round';
     for (let i = 0; i <= lit; i++) {
+      const aTick = i < lit ? 1 : litF - lit;
+      if (aTick <= 0.01) continue;
       const ang = START + (i / 60) * SWEEP;
       const major = i % 10 === 0;
       const r1 = R + R * 0.055, r2 = R + R * (major ? 0.115 : 0.085);
+      ctx.globalAlpha = aTick;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
       ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
       ctx.lineWidth = major ? 2.4 : 1.4;
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
   }
   // ponteiro elegante: haste fina do miolo até o arco + ponta luminosa
   const px = Math.cos(a), py = Math.sin(a);
@@ -485,22 +511,25 @@ function draw() {
   ctx.arc(cx + px * R, cy + py * R, R * 0.026, 0, Math.PI * 2);
   ctx.fillStyle = '#2fd4ff';
   ctx.fill();
-  // fase / número / unidade
+  // fase / número / unidade, com fade nas trocas (sem corte seco)
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.globalAlpha = displayAlpha;
   ctx.fillStyle = '#2fd4ff';
   ctx.font = `800 ${Math.max(11, R * 0.082)}px system-ui,sans-serif`;
-  ctx.fillText(phaseLabel, cx, cy - R * 0.40);
+  ctx.fillText(displayLabel, cx, cy - R * 0.40);
   ctx.fillStyle = '#f2f8fd';
   ctx.font = `200 ${R * 0.54}px Inter,system-ui,-apple-system,"Segoe UI",sans-serif`;
-  // ping: ··· pulsando (número só no card e no fim da fase);
-  // download/upload: inteiro contando um a um, sem pular nenhum
-  const centerText = mode === 'ping'
-    ? (pingValue == null ? '·'.repeat(1 + Math.floor(((pulseStartT == null ? 0 : Math.max(0, performance.now() - pulseStartT)) / 350) % 3)) : String(Math.round(pingValue)))
-    : mode === 'speed' ? String(Math.floor(shown)) : fmt(shown);
+  // ping: ··· fixo respirando no ritmo do pulso (sem trocar de
+  // quantidade de pontinhos); download/upload: inteiro um a um
+  const centerText = frozenCenter != null ? frozenCenter : centerTextNow();
+  if (mode === 'ping' && pingValue == null && frozenCenter == null)
+    ctx.globalAlpha = displayAlpha * (0.45 + 0.55 * pulseShape);
   ctx.fillText(centerText, cx, cy + R * 0.06);
+  ctx.globalAlpha = displayAlpha;
   ctx.fillStyle = '#93aec4';
   ctx.font = `700 ${Math.max(11, R * 0.082)}px system-ui,sans-serif`;
-  ctx.fillText(unitLabel, cx, cy + R * 0.40);
+  ctx.fillText(displayUnit, cx, cy + R * 0.40);
+  ctx.globalAlpha = 1;
 }
 
 /* Física tipo Speedtest/carro: acelera, ganha velocidade e freia ao
@@ -524,11 +553,13 @@ function tick(t) {
   }
   const prevShown = shown;
   if (transition) {
-    // troca de fase/resulto: ponteiro volta suave, sem corte seco
+    // troca de fase/resultado: smootherstep (velocidade e aceleração
+    // zero nas pontas) + texto da fase anterior some com fade
     if (transition.start == null) transition.start = t;
     const k = Math.min(1, (t - transition.start) / transition.dur);
-    const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    const e = smootherstep(k);
     shown = transition.from + (transition.to - transition.from) * e;
+    if (transition.fadeOut) displayAlpha = 1 - smootherstep(Math.min(1, k * 1.35));
     velocity = 0;
     if (k >= 1) {
       shown = transition.to;
@@ -537,10 +568,22 @@ function tick(t) {
   } else if (mode === 'transition') {
     velocity = 0; // transição acabou neste quadro: segura até a próxima fase
   } else if (mode === 'ping') {
-    // ping não sobe como download: ponteiro pulsa embaixo, suave
-    if (pulseStartT == null) pulseStartT = t;
-    const ph = (t - pulseStartT) / 1000 * Math.PI * 2 * 1.25; // 1,25 Hz
-    pulseValue = reduced ? 18 : 10 + 22 * (0.5 - 0.5 * Math.cos(ph)); // 10..32, ida e volta macia
+    /* Ping não sobe como download: ponteiro respira embaixo.
+       Onda calma de 0,7 Hz com forma suavizada (descansa nas pontas),
+       fase acumulada por dt com teto — se um quadro atrasar, o pulso
+       continua de onde estava, sem teleportar. Base e amplitude
+       entram em ritmos diferentes (800/1200 ms), então não nasce já
+       no alto nem acelera de repente; quando o ms aparece, o nível
+       acalma pra troca de fase sair macia. */
+    pulseElapsed += dt;
+    pulsePhase += dt * Math.PI * 2 * 0.7;
+    const u = 0.5 - 0.5 * Math.cos(pulsePhase);
+    pulseShape = u * u * (3 - 2 * u);
+    const levelTarget = pingValue == null ? 1 : 0.35;
+    pulseLevel += (levelTarget - pulseLevel) * (1 - Math.exp(-dt / 0.28));
+    pulseValue = reduced ? 18 : pulseLevel *
+      (10 * smootherstep(pulseElapsed / 0.8) +
+       16 * pulseShape * smootherstep(pulseElapsed / 1.2)); // 0 -> 10..26
     shown = 0; velocity = 0;
   } else if (monotonic) {
     target = targetRaw;
@@ -588,14 +631,19 @@ function tick(t) {
       shown = targetRaw; target = targetRaw; velocity = 0;
     }
   }
+  if (!transition && displayAlpha < 1) { // fade-in do texto da nova fase
+    if (displayFadeStart == null) displayFadeStart = t;
+    displayAlpha = smootherstep((t - displayFadeStart) / 340);
+    if (displayAlpha >= 1) displayFadeStart = null;
+  }
   if (settleWaiter) {
     if (settleWaiter.deadline == null && settleWaiter.maxMs > 0) settleWaiter.deadline = t + settleWaiter.maxMs;
     else if (t >= settleWaiter.deadline) {
       const done = settleWaiter.resolve; settleWaiter = null; done();
     }
   }
-  if (mode === 'ping' || transition || Math.abs(shown - lastDrawn) > 0.004 || phaseLabel !== lastPhase) { draw(); lastDrawn = shown; lastPhase = phaseLabel; }
-  if (!counting && !transition && mode !== 'ping' && shown === targetRaw && velocity === 0) {
+  if (mode === 'ping' || transition || displayAlpha < 1 || Math.abs(shown - lastDrawn) > 0.004 || phaseLabel !== lastPhase) { draw(); lastDrawn = shown; lastPhase = phaseLabel; }
+  if (!counting && !transition && displayAlpha >= 1 && mode !== 'ping' && shown === targetRaw && velocity === 0) {
     cancelAnimationFrame(raf); raf = 0; // parado: zero CPU
   }
 }
@@ -624,10 +672,15 @@ function setTarget(v) {
 /* Volta suave do ponteiro (troca de fase e resultado): nada de
    corte seco. Dentro de download/upload continua só subindo;
    a descida só acontece ENTRE fases, animada. */
-function animateShownTo(to, dur) {
-  if (reduced || shown === to) { shown = to; velocity = 0; lastDrawn = -1; wake(); return Promise.resolve(); }
+function animateShownTo(to, dur, opts) {
+  if (opts && opts.fadeOut && frozenCenter == null) frozenCenter = centerTextNow();
+  if (reduced || shown === to) {
+    shown = to; velocity = 0; lastDrawn = -1;
+    if (opts && opts.fadeOut) displayAlpha = 0;
+    wake(); return Promise.resolve();
+  }
   return new Promise(resolve => {
-    transition = { from: shown, to, start: null, dur, resolve };
+    transition = { from: shown, to, start: null, dur, resolve, fadeOut: !!(opts && opts.fadeOut) };
     wake();
   });
 }
@@ -648,17 +701,31 @@ async function phaseUI(name, label, text, unit) {
   activePhase = name;
   lastCardInt = -1;
   if (name === 'ping') {
+    // se o ponteiro estava alto (reteste), volta macio antes de pulsar
+    if (mode === 'ping') shown = pulseValue;
+    if (shown > 0.01) {
+      frozenCenter = centerTextNow();
+      mode = 'transition'; monotonic = false;
+      await animateShownTo(0, 700, { fadeOut: true });
+    }
     mode = 'ping'; monotonic = false; pingValue = null;
-    pulseStartT = null; pulseValue = 10;
+    pulsePhase = 0; pulseElapsed = 0; pulseLevel = 1; pulseShape = 0; pulseValue = 0;
     shown = 0; velocity = 0; target = 0; targetRaw = 0; lastDrawn = -1;
+    setDisplay(label, unit);
     wake();
     return;
   }
-  // ponteiro volta macio pro zero e só então a fase começa a subir
+  /* Ponteiro volta macio pro zero — inclusive saindo do pulso do
+     ping, que antes cortava seco pro zero — e só então a fase sobe.
+     O texto antigo some com fade durante a volta; o novo entra com
+     fade quando a fase começa. */
+  frozenCenter = centerTextNow();
+  if (mode === 'ping') shown = pulseValue;
   mode = 'transition'; monotonic = false;
-  await animateShownTo(0, name === 'download' ? 420 : 560);
+  await animateShownTo(0, name === 'download' ? 700 : 820, { fadeOut: true });
   mode = 'speed'; monotonic = true;
   shown = 0; velocity = 0; target = 0; targetRaw = 0; lastDrawn = -1;
+  setDisplay(label, unit);
   wake();
 }
 
@@ -691,10 +758,13 @@ async function finish(m) {
   running = false; counting = false;
   phaseLabel = 'RESULTADO'; unitLabel = 'Mbps download';
   monotonic = false; activePhase = null;
-  // transição macia do upload pro resultado, sem corte seco
+  // transição macia do upload pro resultado, sem corte seco:
+  // texto do upload some com fade, RESULTADO entra com fade
+  frozenCenter = centerTextNow();
   mode = 'transition';
-  await animateShownTo(m.download || 0, 650);
+  await animateShownTo(m.download || 0, 850, { fadeOut: true });
   mode = 'result';
+  setDisplay('RESULTADO', 'Mbps download');
   shown = target = targetRaw = m.download || 0;
   velocity = 0; lastDrawn = -1;
   setCard('ping', String(Math.round(m.ping)));
@@ -718,6 +788,7 @@ function fail() {
   running = false; counting = false;
   phaseLabel = 'ERRO'; monotonic = false; mode = 'idle'; activePhase = null; transition = null;
   shown = target = targetRaw = 0; velocity = 0; lastDrawn = -1;
+  setDisplay('ERRO', 'Mbps');
   statusEl.classList.add('error');
   statusEl.textContent = 'Não deu para concluir o teste. Confira a conexão e tente de novo.';
   setActive(null);
@@ -731,8 +802,9 @@ startBtn.addEventListener('click', () => {
   running = true;
   results.ping = results.download = results.upload = null;
   setCard('ping', '—'); setCard('download', '—'); setCard('upload', '—');
-  shown = 0; velocity = 0; target = 0; targetRaw = 0; monotonic = false;
-  mode = 'idle'; activePhase = null; pingValue = null; transition = null; settleWaiter = null;
+  // shown NÃO zera aqui: a fase de ping volta o ponteiro macio (reteste)
+  velocity = 0; target = 0; targetRaw = 0; monotonic = false;
+  activePhase = null; pingValue = null; settleWaiter = null;
   frames = 0; longFrames = 0; maxGap = 0; counting = true;
   statusEl.classList.remove('error');
   startBtn.disabled = true;
