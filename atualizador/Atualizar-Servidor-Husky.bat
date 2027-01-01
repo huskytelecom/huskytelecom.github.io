@@ -1,6 +1,6 @@
 @echo off
-title Atualizar servidor Husky sync-leve-11
-set "ESPERADO=sync-leve-11"
+title Atualizar servidor Husky sync-leve-12
+set "ESPERADO=sync-leve-12"
 set "BASE=%~dp0"
 set "SERVER=%BASE%server"
 

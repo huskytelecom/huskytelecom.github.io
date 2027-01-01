@@ -60,13 +60,14 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-11";
+const SERVER_VERSION = "sync-leve-12";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
 const LEGACY_FATHER_USERNAME = "antonioadmisp";
 
-export { parseUsername, sendPush, rewriteProxyBodyBytes, proxyRawBodyError };
+export { parseUsername, sendPush, rewriteProxyBodyBytes, proxyRawBodyError,
+  chooseProxySessionPort, proxyChunkAssemblyError };
 
 // ---------------------------------------------------------------- utilidades
 
@@ -3793,6 +3794,30 @@ function validateProxyTarget(body, defaults = {}) {
 }
 
 /**
+ * Porta da sessao (sync-leve-12): o app manda a porta explicita,
+ * mas nao diz se foi toque do Socram ou troca automatica depois de
+ * pagina branca. Regra segura: 80 sempre; 8080/443 so quando o
+ * teste do aparelho (check_client) provou aquela porta neste IP
+ * (device_remote_port fresco). Roteador que so responde 8080/443
+ * continua abrindo, porque o check_client novo so grava essas
+ * portas se a 80 recusou conexao de verdade. Sem prova, pedido
+ * 8080/443 vira 80 em vez de pular a toa.
+ */
+function chooseProxySessionPort(requestedPort, client, nowMs = Date.now()) {
+  if (requestedPort === 80) return { port: 80, scheme: "http" };
+  const checkedMs = client?.device_checked_at
+    ? Date.parse(client.device_checked_at) : NaN;
+  const proven = client?.device_remote_status === "ok"
+    && client?.device_remote_port === requestedPort
+    && client?.device_check_ip
+    && client.device_check_ip === client.current_ip
+    && Number.isFinite(checkedMs)
+    && nowMs - checkedMs <= DEVICE_CHECK_TTL_MS;
+  if (proven) return { port: requestedPort, scheme: proxySchemeForPort(requestedPort) };
+  return { port: 80, scheme: "http" };
+}
+
+/**
  * IP alvo válido: unicast IPv4/IPv6. Recusa loopback, link-local,
  * multicast, não especificado e reservado 0/8 — mesmo vindo da
  * sessão PPPoE, isso nunca é roteador de cliente.
@@ -4165,7 +4190,7 @@ function buildProxyHeadersString(headers, cookie, contentType, target) {
   if (contentType) {
     parts.push(`Content-Type: ${contentType.replace(/,/g, ";")}`);
   }
-  parts.push("Accept-Encoding: gzip");
+  parts.push("Accept-Encoding: identity");
   return parts.join(",");
 }
 
@@ -4920,7 +4945,7 @@ function proxyRequestView(row) {
     error: row.error_code
       ? { code: row.error_code, message: row.error_message || row.error_code }
       : null,
-    ...(inFlight ? { pollAfterMs: 500 } : {}),
+    ...(inFlight ? { pollAfterMs: 200 } : {}),
   };
 }
 
@@ -4965,9 +4990,10 @@ async function handleCreateProxySession(request, env, db) {
   const body = await readBody(request, 16 * 1024);
   rejectUnknownFields(body, ["clientId", "port", "scheme"]);
   const clientId = reqString(body.clientId, "clientId", 64);
-  const { port, scheme } = validateProxyTarget(body);
+  const requested = validateProxyTarget(body);
   const client = await getClientById(db, clientId);
   if (!client) throw new HttpError(404, "cliente não encontrado", "cliente_nao_encontrado");
+  const { port, scheme } = chooseProxySessionPort(requested.port, client);
   const targetIp = validProxyTargetIp(client.current_ip);
   if (effectiveStatus(client) !== "online" || !targetIp) {
     throw new HttpError(409,
@@ -5101,7 +5127,14 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
     throw new HttpError(400,
       "só GET e POST passam pela RB para o roteador", "metodo_nao_suportado");
   }
-  const { port, scheme } = validateProxyTarget(body, session);
+  const requestedTarget = validateProxyTarget(body, session);
+  // Request nao pula de porta sozinho: vale a porta da sessao, ou
+  // outra so se provada pelo teste do aparelho (mesma regra da
+  // criacao). Sem isso, asset pediria 8080 numa sessao forcada 80.
+  const reqClient = await getClientById(db, session.client_id);
+  const { port, scheme } = requestedTarget.port === session.port
+    ? requestedTarget
+    : chooseProxySessionPort(requestedTarget.port, reqClient);
   const path = validateProxyPath(body.path);
   const query = validateProxyQuery(body.query);
   const headers = sanitizeProxyStoredHeaders(
@@ -5290,6 +5323,8 @@ async function claimNextProxyRequest(db) {
               OR lower(r.path) LIKE '%.htm' OR lower(r.path) LIKE '%.html'
               OR lower(r.path) LIKE '%.shtml' OR lower(r.path) LIKE '%.php'
               OR lower(r.path) LIKE '%.cgi' OR lower(r.path) LIKE '%.asp'
+              OR lower(r.path) LIKE '%.gch' OR lower(r.path) LIKE '%.do'
+              OR lower(r.path) LIKE '%.action' OR lower(r.path) LIKE '%.lua'
               THEN 1
             WHEN lower(r.path) LIKE '%.css' OR lower(r.path) LIKE '%.js'
               OR lower(r.path) LIKE '%.mjs' THEN 2
@@ -5299,7 +5334,8 @@ async function claimNextProxyRequest(db) {
               OR lower(r.path) LIKE '%.jpeg' OR lower(r.path) LIKE '%.gif'
               OR lower(r.path) LIKE '%.webp' OR lower(r.path) LIKE '%.ico'
               OR lower(r.path) LIKE '%.woff' OR lower(r.path) LIKE '%.woff2'
-              OR lower(r.path) LIKE '%.ttf' THEN 5
+              OR lower(r.path) LIKE '%.ttf' OR lower(r.path) LIKE '%.svg'
+              OR lower(r.path) LIKE '%.avif' OR lower(r.path) LIKE '%.bmp' THEN 5
             ELSE 4
           END,
           r.created_at ASC, r.rowid ASC
@@ -5401,7 +5437,7 @@ async function handleMikrotikProxyPoll(request, env, db) {
       headers.push({ name: "origin",
         value: `${row.scheme}://${session.target_ip}:${row.port}` });
     }
-    headers.push({ name: "accept-encoding", value: "gzip" });
+    headers.push({ name: "accept-encoding", value: "identity" });
     headers.push({ name: "connection", value: "close" });
     const bodyBytes = row.request_body_base64
       ? decodeBase64Strict(row.request_body_base64, "bodyBase64",
@@ -5605,7 +5641,7 @@ function proxyBodyLooksLikeHtml(bytes) {
 }
 
 /**
- * Corpo cru que NAO pode virar sucesso 200 (sync-leve-11): o app
+ * Corpo cru que NAO pode virar sucesso 200 (sync-leve-12): o app
  * cacheia asset 200 e a pagina fica so com o topo, miolo branco,
  * e recarregar repete o erro guardado. Devolve a mensagem de
  * erro simples, ou null se o corpo pode seguir.
@@ -5627,6 +5663,10 @@ function proxyRawBodyError(row, bodyBytes, truncated) {
     }
     return null;
   }
+  if (truncated && proxyLooksLikePage(row)) {
+    return "a pagina do aparelho veio cortada e nao abre completa. "
+      + "Fecha e abre o roteador de novo.";
+  }
   if (bodyBytes.length === 0 && proxyLooksLikePage(row)) {
     return "o aparelho respondeu vazio nesta porta "
       + "(redirect ou login sem pagina). "
@@ -5637,7 +5677,7 @@ function proxyRawBodyError(row, bodyBytes, truncated) {
 
 /**
  * Codigo HTTP que a RB capturou no fetch (header novo do
- * husky-proxy.rsc sync-leve-11). RB antiga nao manda: fica 0 e o
+ * husky-proxy.rsc sync-leve-12). RB antiga nao manda: fica 0 e o
  * comportamento antigo (200 sintetizado) continua. So erro
  * (>= 400) e propagado para o app; 206 de Range remontado e 3xx
  * com corpo seguem como 200, como antes.
@@ -5670,6 +5710,36 @@ async function proxyMaybeDecompress(bytes) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Montagem de pedacos (sync-leve-12): indice fora de sequencia ou
+ * pedaco repetido (roteador ignorou Range e devolveu o comeco de
+ * novo) nunca vira sucesso. Pedaco grande identico a outro pedaco
+ * grande e duplicacao, nao conteudo real de pagina de roteador.
+ */
+function proxyChunkAssemblyError(previousChunks, finalBytes) {
+  for (let i = 0; i < previousChunks.length; i++) {
+    if (previousChunks[i].chunk_index !== i) {
+      return "pedaco da pagina fora de ordem; fecha e abre o roteador de novo.";
+    }
+  }
+  const parts = previousChunks.map((c) => c.bytes);
+  if (finalBytes && finalBytes.length) parts.push(finalBytes);
+  for (let i = 1; i < parts.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const a = parts[j]; const b = parts[i];
+      if (a.length < 4096 || b.length < 4096) continue;
+      const n = Math.min(a.length, b.length);
+      let same = true;
+      for (let k = 0; k < n; k++) if (a[k] !== b[k]) { same = false; break; }
+      if (same) {
+        return "o aparelho repetiu um pedaco da pagina (Range ignorado) "
+          + "e ela nao abre completa. Fecha e abre o roteador de novo.";
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -5831,8 +5901,23 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
     const previous = await all(db,
       `SELECT chunk_index, data_base64 FROM router_proxy_response_chunks
         WHERE request_id = ? ORDER BY chunk_index ASC`, row.id);
-    const parts = previous.map((chunk) => decodeBase64Strict(
-      chunk.data_base64, "chunk", PROXY_MAX_RAW_RESPONSE_BYTES));
+    const decoded = previous.map((chunk) => ({
+      chunk_index: chunk.chunk_index,
+      bytes: decodeBase64Strict(
+        chunk.data_base64, "chunk", PROXY_MAX_RAW_RESPONSE_BYTES),
+    }));
+    const assemblyError = previous.length !== expected
+      ? "pedaco da pagina faltando; fecha e abre o roteador de novo."
+      : proxyChunkAssemblyError(decoded, bytes);
+    if (assemblyError) {
+      await failProxyRequest(db, row, "http_error", assemblyError);
+      return json({
+        ok: true, id: row.id, status: "failed",
+        error: { code: "http_error", message: assemblyError },
+        receivedBytes: 0, chunksReceived: 0,
+      });
+    }
+    const parts = decoded.map((chunk) => chunk.bytes);
     parts.push(bytes);
     assembled = new Uint8Array(
       parts.reduce((sum, part) => sum + part.length, 0));
@@ -5866,7 +5951,7 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   }
   const bodyBytes = decompressed;
   const truncated = resultKind === "truncated";
-  // sync-leve-11: asset/frame vazio, HTML no lugar de JS/CSS ou
+  // sync-leve-12: asset/frame vazio, HTML no lugar de JS/CSS ou
   // JS/CSS cortado vira erro visivel, nunca 200 cacheavel no app.
   const rawBodyError = proxyRawBodyError(row, bodyBytes, truncated);
   if (rawBodyError) {
