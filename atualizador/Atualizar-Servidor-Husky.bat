@@ -1,6 +1,6 @@
 @echo off
-title Atualizar servidor Husky sync-leve-22-atualizador
-set "ESPERADO=sync-leve-22-atualizador"
+title Atualizar servidor Husky sync-leve-23-login-redirect
+set "ESPERADO=sync-leve-23-login-redirect"
 set "BASE=%~dp0"
 set "SERVER=%BASE%server"
 set "LOG=%USERPROFILE%\Desktop\husky-atualizar-log.txt"

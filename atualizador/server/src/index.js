@@ -49,7 +49,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-22-atualizador";
+const SERVER_VERSION = "sync-leve-23-login-redirect";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -5418,7 +5418,40 @@ function proxyBodyLooksLikeHtml(bytes) {
  * e recarregar repete o erro guardado. Devolve a mensagem de
  * erro simples, ou null se o corpo pode seguir.
  */
-function proxyRawBodyError(row, bodyBytes, truncated) {
+/**
+ * sync-leve-23: Location/Set-Cookie que a RB capturou do
+ * redirect (fetch nao segue redirect; 3xx vem com codigo +
+ * X-Husky-Location/X-Husky-Set-Cookie, virgula/espaco
+ * codificados %2C/%20). Location absoluta com IP do aparelho
+ * vira so caminho+query: quem segue e o app, dentro do proxy.
+ */
+function proxyRawLocation(request) {
+  const raw = (request.headers.get("x-husky-location") || "")
+    .replace(/%2C/gi, ",").replace(/%20/gi, " ").replace(/%22/gi, '"')
+    .trim().slice(0, 2048);
+  if (!raw) return "";
+  try {
+    const url = new URL(raw, "http://husky-proxy.invalid");
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return raw.startsWith("/") ? raw : "";
+  }
+}
+
+function proxyRawSetCookie(request) {
+  const raw = (request.headers.get("x-husky-set-cookie") || "")
+    .replace(/%2C/gi, ",").replace(/%20/gi, " ").replace(/%22/gi, '"')
+    .trim().slice(0, 1024);
+  const eq = raw.indexOf("=");
+  if (eq <= 0) return null;
+  const name = raw.slice(0, eq).trim();
+  const value = raw.slice(eq + 1).split(";")[0].trim();
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) return null;
+  if (/[\u0000-\u001f\u007f;]/.test(value)) return null;
+  return { name, value };
+}
+
+function proxyRawBodyError(row, bodyBytes, truncated, hasRedirect = false) {
   if (row.method !== "GET") return null;
   if (proxyIsJsOrCss(row)) {
     if (bodyBytes.length === 0) {
@@ -5439,7 +5472,7 @@ function proxyRawBodyError(row, bodyBytes, truncated) {
     return "a pagina do aparelho veio cortada e nao abre completa. "
       + "Fecha e abre o roteador de novo.";
   }
-  if (bodyBytes.length === 0 && proxyLooksLikePage(row)) {
+  if (bodyBytes.length === 0 && proxyLooksLikePage(row) && !hasRedirect) {
     return "o aparelho respondeu vazio nesta porta "
       + "(redirect ou login sem pagina). "
       + "Tenta outra porta (80, 8080 ou 443).";
@@ -5725,7 +5758,11 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   const truncated = resultKind === "truncated";
   // sync-leve-15: asset/frame vazio, HTML no lugar de JS/CSS ou
   // JS/CSS cortado vira erro visivel, nunca 200 cacheavel no app.
-  const rawBodyError = proxyRawBodyError(row, bodyBytes, truncated);
+  const httpCodeEarly = proxyRawHttpCode(request);
+  const redirectLocation = httpCodeEarly >= 300 && httpCodeEarly < 400
+    ? proxyRawLocation(request) : "";
+  const rawBodyError = proxyRawBodyError(
+    row, bodyBytes, truncated, !!redirectLocation);
   if (rawBodyError) {
     await failProxyRequest(db, row, "http_error", rawBodyError);
     return json({
@@ -5734,8 +5771,10 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
       receivedBytes: 0, chunksReceived: 0,
     });
   }
-  const httpCode = proxyRawHttpCode(request);
-  const responseStatus = httpCode >= 400 ? httpCode : 200;
+  const httpCode = httpCodeEarly;
+  const responseStatus = redirectLocation ? httpCode
+    : httpCode >= 400 ? httpCode : 200;
+  const setCookie = proxyRawSetCookie(request);
   const requestHeaders = parseProxyRequestHeaders(row);
   const contentType = inferProxyResponseContentType(
     row, requestHeaders, bodyBytes);
@@ -5745,6 +5784,15 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   ];
   if (truncated) {
     responseHeaders.push({ name: "x-husky-truncated", value: "true" });
+  }
+  if (redirectLocation) {
+    responseHeaders.push({ name: "location", value: redirectLocation });
+  }
+  if (setCookie) {
+    responseHeaders.push({
+      name: "set-cookie",
+      value: `${setCookie.name}=${setCookie.value}; Path=/`,
+    });
   }
   const resultExpires = new Date(
     Date.now() + PROXY_RESULT_GRACE_MS).toISOString();
@@ -5769,6 +5817,16 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
        VALUES (?, ?, ?, ?, ?)`,
       row.id, index, encodeBase64(chunk), chunk.length, now));
   });
+  if (setCookie) {
+    writes.push(stmt(db,
+      `INSERT INTO router_proxy_cookies
+         (session_id, name, value, path, secure, http_only,
+          expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, '/', 0, 0, NULL, ?, ?)
+       ON CONFLICT(session_id, name, path) DO UPDATE SET
+         value = excluded.value, updated_at = excluded.updated_at`,
+      row.session_id, setCookie.name, setCookie.value, now, now));
+  }
   writes.push(stmt(db,
     `UPDATE router_proxy_requests
         SET status = 'done', response_status = ?,
