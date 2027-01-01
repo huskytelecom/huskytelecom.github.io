@@ -1,10 +1,10 @@
 {
-  "version": "sync-leve-21-login-boaform",
+  "version": "sync-leve-22-atualizador",
   "base": "https://huskytelecom.github.io/atualizador/",
   "files": [
     {
       "path": "Atualizar-Servidor-Husky.bat",
-      "sha256": "aa3c2d37da9ff0ac9c5ad3f05823b32a732e8ca1b3de9941be24e00d205d021a"
+      "sha256": "9967a72d55c557177b6f38ceefc9fd6698b6010014e56feb498725121dcb5620"
     },
     {
       "path": "server/migrations/0001_init.sql",
@@ -108,7 +108,7 @@
     },
     {
       "path": "server/src/index.js",
-      "sha256": "4faeda47fd4e898244f78ff591ee3b4409ed324a1e18e78dafc147499646a1fa"
+      "sha256": "efbc2f3b72fe3b3a15982a0bcfd945b377455b65201fc76c0ee5a7b765aebdce"
     },
     {
       "path": "server/src/optical.js",

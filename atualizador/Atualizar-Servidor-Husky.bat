@@ -1,14 +1,14 @@
 @echo off
-title Atualizar servidor Husky sync-leve-19-remoto
-set "ESPERADO=sync-leve-19-remoto"
+title Atualizar servidor Husky sync-leve-22-atualizador
+set "ESPERADO=sync-leve-22-atualizador"
 set "BASE=%~dp0"
 set "SERVER=%BASE%server"
-
-echo Atualizador do servidor Husky - versao %ESPERADO%
-echo Este pacote e completo: nao precisa da pasta husky-app.
-echo.
-
-rem --- Conferencia 1: pacote completo junto deste atualizador? ---
+set "LOG=%USERPROFILE%\Desktop\husky-atualizar-log.txt"
+if not exist "%USERPROFILE%\Desktop" set "LOG=%USERPROFILE%\husky-atualizar-log.txt"
+> "%LOG%" echo HUSKY ATUALIZAR - LOG
+>>"%LOG%" echo Versao: %ESPERADO%
+>>"%LOG%" echo Data: %DATE% %TIME%
+call :log Atualizador do servidor Husky - versao %ESPERADO%
 if not exist "%SERVER%\wrangler.toml" goto :pacote_incompleto
 if not exist "%SERVER%\src\index.js" goto :pacote_incompleto
 if not exist "%SERVER%\src\parser.js" goto :pacote_incompleto
@@ -26,10 +26,7 @@ findstr /C:"database_name = \"husky-telecom\"" "%SERVER%\wrangler.toml" >nul
 if errorlevel 1 goto :toml_errado
 findstr /C:"REPLACE_WITH_D1_DATABASE_ID" "%SERVER%\wrangler.toml" >nul
 if not errorlevel 1 goto :toml_errado
-echo Pacote %ESPERADO% conferido.
-echo.
-
-rem --- Conferencia 2: acha o Wrangler neste PC ---
+call :log Pacote %ESPERADO% conferido.
 set "WRANGLER="
 for /f "delims=" %%W in ('where wrangler.cmd 2^>nul') do if not defined WRANGLER set "WRANGLER="%%W""
 if not defined WRANGLER if exist "%APPDATA%\npm\wrangler.cmd" set "WRANGLER="%APPDATA%\npm\wrangler.cmd""
@@ -38,88 +35,65 @@ if defined WRANGLER goto :tem_wrangler
 where npx.cmd >nul 2>nul
 if errorlevel 1 goto :sem_wrangler
 set "WRANGLER=npx.cmd -y wrangler@3"
-echo Wrangler nao estava instalado; vou usar pelo npx (baixa na hora).
+call :log Wrangler nao estava instalado; vou usar pelo npx.
 :tem_wrangler
-
-rem --- Conferencia 3: login Cloudflare ja existente ---
-echo Conferindo login da Cloudflare...
-call %WRANGLER% whoami >nul 2>nul
+call :log Conferindo login da Cloudflare...
+call %WRANGLER% whoami >>"%LOG%" 2>&1
 if not errorlevel 1 goto :logado
-echo Nao achei login. Vou abrir o login da Cloudflare no navegador...
-call %WRANGLER% login
-call %WRANGLER% whoami >nul 2>nul
+call :log Nao achei login. Vou abrir o login da Cloudflare no navegador...
+call %WRANGLER% login >>"%LOG%" 2>&1
+call %WRANGLER% whoami >>"%LOG%" 2>&1
 if errorlevel 1 goto :sem_login
 :logado
-echo Login OK.
-echo.
-
+call :log Login OK.
 cd /d "%SERVER%"
-echo 1/3 Aplicando a atualizacao do banco...
-echo y| call %WRANGLER% d1 migrations apply husky-telecom --remote
+call :log 1/3 Aplicando a atualizacao do banco...
+echo y| call %WRANGLER% d1 migrations apply husky-telecom --remote >>"%LOG%" 2>&1
 if errorlevel 1 goto :banco_falhou
-echo.
-echo 2/3 Publicando o servidor %ESPERADO%...
-call %WRANGLER% deploy
+call :log 2/3 Publicando o servidor %ESPERADO%...
+call %WRANGLER% deploy >>"%LOG%" 2>&1
 if errorlevel 1 goto :deploy_falhou
-echo.
-echo 3/3 Conferindo se o servidor novo entrou no ar...
-powershell -NoProfile -Command "$ok=$false; for($i=1;$i -le 6;$i++){ try { $r = Invoke-RestMethod -Uri ('https://husky-telecom-api.huskytelecom.workers.dev/v1/health?ts=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -TimeoutSec 20; Write-Host ('Tentativa ' + $i + ': servidor respondeu ' + $r.serverVersion); if ($r.ok -eq $true -and $r.serverVersion -eq '%ESPERADO%') { $ok=$true; break } } catch { Write-Host ('Tentativa ' + $i + ': ' + $_.Exception.Message) }; Start-Sleep -Seconds 5 }; if (-not $ok) { exit 2 }; Write-Host 'Servidor confirmado: %ESPERADO%'"
+call :log 3/3 Conferindo se o servidor novo entrou no ar...
+powershell -NoProfile -Command "$ok=$false; for($i=1;$i -le 6;$i++){ try { $r = Invoke-RestMethod -Uri ('https://husky-telecom-api.huskytelecom.workers.dev/v1/health?ts=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -TimeoutSec 20; Write-Host ('Tentativa ' + $i + ': servidor respondeu ' + $r.serverVersion); if ($r.ok -eq $true -and $r.serverVersion -eq '%ESPERADO%') { $ok=$true; break } } catch { Write-Host ('Tentativa ' + $i + ': ' + $_.Exception.Message) }; Start-Sleep -Seconds 5 }; if (-not $ok) { exit 2 }; Write-Host 'Servidor confirmado: %ESPERADO%'" >>"%LOG%" 2>&1
 if errorlevel 1 goto :health_falhou
-echo.
-echo PRONTO. Servidor %ESPERADO% publicado e confirmado.
-echo Agora abre o app e confere: clientes online atualizaram
-echo e a ultima sincronizacao ficou recente.
-echo Depois testa o acesso remoto no app pelo 4G, porta 80.
-pause
+call :log PRONTO. Servidor %ESPERADO% publicado e confirmado.
+call :log Agora testa no app pelo 4G: abrir roteador do cliente, porta 80, logar.
 exit /b 0
-
 :pacote_incompleto
-echo ERRO: pacote incompleto junto deste atualizador.
-echo Baixa o Husky-Atualizar-Servidor.exe de novo e tenta de novo.
-echo Nada foi publicado.
-pause
+call :falha Pacote incompleto junto deste atualizador. Nada foi publicado.
 exit /b 1
-
 :versao_errada
-echo ERRO: a fonte neste pacote NAO e a %ESPERADO%.
-echo Baixa o Husky-Atualizar-Servidor.exe de novo e tenta de novo.
-echo Nada foi publicado.
-pause
+call :falha A versao do pacote nao bate com o instalador. Nada foi publicado.
 exit /b 1
-
 :toml_errado
-echo ERRO: o wrangler.toml deste pacote nao e o do servidor Husky.
-echo Manda print desta tela. Nada foi publicado.
-pause
+call :falha O wrangler.toml deste pacote nao e o do servidor Husky. Nada foi publicado.
 exit /b 1
-
 :sem_wrangler
-echo ERRO: nao achei o Wrangler nem o Node neste PC.
-echo Manda print desta tela. Nada foi publicado.
-pause
+call :falha Nao achei o Wrangler nem o Node neste PC. Nada foi publicado.
 exit /b 1
-
 :sem_login
-echo ERRO: o Wrangler nao ficou logado na Cloudflare.
-echo Tenta de novo e autoriza no navegador. Nada foi publicado.
-pause
+call :falha O Wrangler nao ficou logado na Cloudflare. Nada foi publicado.
 exit /b 1
-
 :banco_falhou
-echo.
-echo A atualizacao do banco falhou. Manda print desta tela.
-pause
+call :falha A atualizacao do banco falhou.
 exit /b 1
-
 :deploy_falhou
-echo.
-echo Deu erro ao publicar. Manda print desta tela.
-pause
+call :falha Deu erro ao publicar o servidor.
 exit /b 1
-
 :health_falhou
-echo.
-echo Publicou, mas o servidor ainda nao respondeu %ESPERADO%.
-echo Espera 1 minuto e roda este atualizador de novo. Se repetir, manda print.
-pause
+call :falha Publicou, mas o servidor ainda nao respondeu a versao nova.
 exit /b 1
+:log
+echo %*
+>>"%LOG%" echo %*
+goto :eof
+:falha
+echo.
+echo ERRO: %*
+echo Log salvo em: %LOG%
+echo O log foi copiado. Cola pro Bullet no chat.
+>>"%LOG%" echo ERRO: %*
+clip < "%LOG%"
+start "" notepad "%LOG%"
+echo ERRO: %* - log copiado e aberto no Bloco de Notas.
+goto :eof
