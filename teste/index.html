@@ -1,620 +1,657 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#071827">
-  <meta name="description" content="Teste de velocidade da Husky Telecom: ping, download e upload em poucos segundos.">
-  <title>Husky Telecom — Teste de velocidade</title>
-  <link rel="icon" type="image/png" href="../logo.png">
-  <!-- Prévia ao compartilhar o link (WhatsApp, Telegram, etc.) -->
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Husky Telecom">
-  <meta property="og:title" content="Husky Telecom — Teste de velocidade">
-  <meta property="og:description" content="Teste de velocidade da Husky Telecom: ping, download e upload em poucos segundos.">
-  <meta property="og:url" content="https://huskytelecom.github.io/teste/">
-  <meta property="og:image" content="https://huskytelecom.github.io/og-image.svg">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Husky Telecom — Teste de velocidade: ping, download e upload">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Husky Telecom — Teste de velocidade">
-  <meta name="twitter:description" content="Teste de velocidade da Husky Telecom: ping, download e upload em poucos segundos.">
-  <meta name="twitter:image" content="https://huskytelecom.github.io/og-image.svg">
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #071827;
-      --bg-2: #0b2942;
-      --card: rgba(255, 255, 255, .075);
-      --card-border: rgba(255, 255, 255, .13);
-      --text: #f4fbff;
-      --muted: #a9c6d8;
-      --cyan: #31d7ff;
-      --blue: #168bff;
-      --green: #35e0a1;
-      --orange: #ffb454;
-      --danger: #ff7a7a;
-      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    }
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08131f">
+<meta name="description" content="Teste de velocidade da Husky Telecom: ping, download e upload.">
+<title>Husky Telecom — Teste de velocidade</title>
+<link rel="icon" type="image/png" href="../logo.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Husky Telecom">
+<meta property="og:title" content="Husky Telecom — Teste de velocidade">
+<meta property="og:description" content="Ping, download e upload em poucos segundos.">
+<meta property="og:url" content="https://huskytelecom.github.io/teste/">
+<meta property="og:image" content="https://huskytelecom.github.io/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<style>
+  :root{
+    color-scheme:dark;
+    --bg:#08131f; --panel:#0e1e30; --panel2:#10253a; --line:#1d3a55;
+    --text:#f2f8fd; --muted:#93aec4; --cyan:#2fd4ff; --blue:#1a8cff; --green:#2fe6a8;
+    font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    min-height:100svh;color:var(--text);
+    background:radial-gradient(60rem 34rem at 50% -12%,#123452 0%,var(--bg) 62%);
+  }
+  main{width:min(100%,560px);margin:0 auto;min-height:100svh;display:flex;flex-direction:column;
+    padding:max(14px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom))}
+  header{display:flex;align-items:center;gap:12px}
+  header img{width:50px;height:50px;object-fit:contain}
+  h1{margin:0;font-size:clamp(1.45rem,6.4vw,2rem);letter-spacing:-.03em;line-height:1}
+  h1 span{color:var(--cyan)}
+  .subtitle{margin:5px 0 0;color:var(--muted);font-size:.95rem}
+  .badge{margin-left:auto;padding:7px 10px;border:1px solid var(--line);border-radius:999px;
+    color:#bdefff;background:var(--panel);font-size:.7rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+  .info{margin-top:14px;padding:10px 16px;border:1px solid var(--line);border-radius:20px;background:var(--panel);
+    display:flex;align-items:center;gap:16px}
+  .clock{font-size:1.25rem;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+  .sub{margin-top:4px;color:var(--muted);font-size:.78rem;font-weight:700}
+  .divider{width:1px;align-self:stretch;background:var(--line)}
+  .weather{display:flex;align-items:center;gap:10px;min-width:0}
+  .wicon{font-size:1.7rem;line-height:1}
+  .temp{font-size:1.25rem;font-weight:900;line-height:1}
 
-    * { box-sizing: border-box; }
-
-    body {
-      margin: 0;
-      min-height: 100svh;
-      color: var(--text);
-      background:
-        
-        
-        linear-gradient(160deg, var(--bg-2), var(--bg) 58%);
-    }
-
-    main {
-      width: min(100%, 560px);
-      min-height: 100svh;
-      margin: 0 auto;
-      padding: max(14px, env(safe-area-inset-top)) 16px max(14px, env(safe-area-inset-bottom));
-      display: flex;
-      flex-direction: column;
-    }
-
-    header {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-    }
-
-    .logo {
-      width: 54px;
-      height: 54px;
-      flex: 0 0 auto;
-      
-    }
-
-    .logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
-
-    h1 {
-      margin: 0;
-      font-size: clamp(1.55rem, 7vw, 2.15rem);
-      line-height: 1;
-      letter-spacing: -.035em;
-    }
-
-    h1 span { color: var(--cyan); }
-
-    .subtitle {
-      margin: 6px 0 0;
-      color: var(--muted);
-      font-size: .95rem;
-    }
-
-    .badge {
-      margin-left: auto;
-      padding: 7px 10px;
-      border: 1px solid rgba(49, 215, 255, .35);
-      border-radius: 999px;
-      color: #bdefff;
-      background: rgba(49, 215, 255, .1);
-      font-size: .72rem;
-      font-weight: 800;
-      letter-spacing: .08em;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-
-
-    .info-bar { margin-top:12px; padding:10px 16px; border:1px solid rgba(49,215,255,.4); border-radius:22px; background:rgba(16,52,86,.6); display:flex; align-items:center; gap:16px; }
-    .info-clock { font-size:1.3rem; font-weight:950; line-height:1; font-variant-numeric:tabular-nums; }
-    .info-sub { margin-top:4px; color:var(--muted); font-size:.78rem; font-weight:700; }
-    .info-divider { width:1px; align-self:stretch; background:rgba(255,255,255,.18); }
-    .info-weather { display:flex; align-items:center; gap:12px; min-width:0; }
-    .info-weather-icon { font-size:1.9rem; line-height:1; }
-    .info-temp { font-size:1.3rem; font-weight:950; line-height:1; }
-    #gaugeCanvas { width: 100%; height: 100%; display: block; } .gauge-wrap {
-      position: relative;
-      width: min(88vw, 400px);
-      aspect-ratio: 1; 
-      margin: clamp(14px, 3vh, 28px) auto 4px;
-    }
-
-    .gauge {
-      width: 100%;
-      height: 100%;
-      transform: rotate(-90deg);
-      transform: rotate(-90deg) translateZ(0);
-    }
-
-    .gauge circle {
-      fill: none;
-      stroke-linecap: round;
-    }
-
-    .gauge-track {
-      stroke: rgba(255,255,255,.11);
-      stroke-width: 13;
-    }
-
-    .gauge-value {
-      stroke: url(#gaugeGradient);
-      stroke-width: 13;
-      stroke-dasharray: 879.65;
-      stroke-dashoffset: 879.65;
-      /* sem filtro nem will-change: repaint barato do arco a cada quadro */
-    }
-
-    .gauge-center {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 42px;
-    }
-
-    .phase { transform: translateY(-72px);
-      min-height: 1.25rem;
-      color: var(--cyan);
-      font-size: .82rem;
-      font-weight: 900;
-      letter-spacing: .16em;
-      text-transform: uppercase;
-    }
-
-    .current-spacer { height: 176px; } .current-unused {
-      margin-top: 4px;
-      font-size: clamp(3.6rem, 18vw, 5.6rem);
-      font-weight: 900;
-      line-height: .95;
-      letter-spacing: -.06em; width: 100%; text-align: center; contain: layout style;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .unit {
-      margin-top: 7px;
-      color: var(--muted);
-      font-weight: 800;
-      letter-spacing: .12em;
-      text-transform: uppercase;
-    }
-
-    .status {
-      min-height: 1.5rem;
-      margin: 4px 0 12px;
-      color: var(--muted);
-      text-align: center;
-    }
-
-    .status.error { color: var(--danger); }
-
-
-    .results {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 10px;
-    }
-
-    .result {
-      min-width: 0;
-      padding: 12px 8px 10px;
-      border: 1px solid var(--card-border);
-      border-radius: 20px;
-      background: var(--card);
-      text-align: center;
-      /* sem backdrop-filter: menos custo de composição durante o teste */
-    }
-
-    .result.active {
-      border-color: rgba(49, 215, 255, .65);
-      
-    }
-
-    .result-label {
-      color: var(--muted);
-      font-size: .72rem;
-      font-weight: 900;
-      letter-spacing: .11em;
-      text-transform: uppercase;
-    }
-
-    .result-value {
-      margin-top: 7px;
-      font-size: clamp(1.45rem, 7vw, 2rem);
-      font-weight: 900;
-      line-height: 1;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .result-unit {
-      margin-top: 5px;
-      color: var(--muted);
-      font-size: .78rem;
-      font-weight: 700;
-    }
-
-    button {
-      width: 100%;
-      margin-top: 18px;
-      border: 0;
-      border-radius: 999px;
-      padding: 15px 24px;
-      color: #032033;
-      background: linear-gradient(90deg, var(--cyan), var(--green));
-      
-      font: inherit;
-      font-size: 1.08rem;
-      font-weight: 950;
-      cursor: pointer;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    button:active { transform: scale(.985); }
-    button:disabled { cursor: wait; opacity: .68; }
-
-
-    .history-button { margin-top:10px; padding:12px 24px; color:#dceeff; background:rgba(16,52,86,.65); border:1px solid rgba(49,215,255,.45); box-shadow:none; font-size:1rem; }
-    .history { margin-top:14px; padding:16px; border:1px solid var(--card-border); border-radius:20px; background:var(--card); }
-    .history[hidden] { display:none; }
-    .history-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-    .history h2 { margin:0; font-size:1rem; }
-    .clear-history { width:auto; margin:0; padding:8px 14px; color:#bdefff; background:rgba(49,215,255,.12); box-shadow:none; font-size:.82rem; }
-    .history-empty { margin:14px 0 2px; color:var(--muted); text-align:center; }
-    .history-list { margin:12px 0 0; padding:0; list-style:none; display:grid; gap:9px; }
-    .history-item { padding:12px; border-radius:14px; background:rgba(255,255,255,.055); }
-    .history-date { color:var(--muted); font-size:.78rem; font-weight:700; }
-    .history-values { margin-top:5px; display:flex; flex-wrap:wrap; gap:6px 14px; font-weight:850; font-variant-numeric:tabular-nums; }
-    .history-values span b { color:var(--cyan); }
-
-
-    .apps-button { display:block; margin-top:12px; padding:16px 24px; border:1px solid rgba(49,215,255,.45); border-radius:999px; color:#dceeff; background:rgba(16,52,86,.65); font-size:1.02rem; font-weight:900; text-align:center; text-decoration:none; }
-    .apps-button:active { transform:scale(.985); }
-    footer {
-      margin-top: auto;
-      padding-top: 16px;
-      text-align: center;
-    }
-
-    .powered {
-      color: var(--muted);
-      font-size: .82rem;
-      font-weight: 700;
-      letter-spacing: .08em;
-      text-transform: uppercase;
-    }
-
-    .powered strong {
-      color: var(--text);
-      font-size: 1rem;
-      letter-spacing: .16em;
-    }
-
-    .note {
-      margin: 9px auto 0;
-      max-width: 430px;
-      color: rgba(169, 198, 216, .72);
-      font-size: .74rem;
-      line-height: 1.45;
-    }
-
-
-    .betovi-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      padding: 12px 22px;
-      border: 1px solid rgba(49, 215, 255, .45);
-      border-radius: 999px;
-      color: #dceeff;
-      background: rgba(16, 52, 86, .65);
-      font-size: .95rem;
-      text-decoration: none;
-      -webkit-tap-highlight-color: transparent;
-    }
-    .betovi-pill:active { transform: scale(.98); }
-    .betovi-pill strong { color: #fff; letter-spacing: .14em; }
-    .betovi-pill .arrow { color: var(--cyan); font-size: 1.25rem; line-height: 1; }
-    .betovi-pill svg { width: 26px; height: 26px; flex: 0 0 auto; }
-
-    @media (max-width: 390px) {
-      .badge { display: none; }
-  
-    .results { gap: 7px; }
-      .result { border-radius: 16px; }
-    }
-  </style>
+  /* Velocímetro: UM canvas só. A parte parada (trilha, escala) é desenhada
+     uma vez numa camada fora da tela; por quadro só arco + ponteiro + número. */
+  .gauge-wrap{width:min(88vw,400px);aspect-ratio:1;margin:clamp(10px,2.5vh,24px) auto 0}
+  canvas#gauge{display:block;width:100%;height:100%}
+  .status{min-height:1.5rem;margin:2px 0 12px;color:var(--muted);text-align:center}
+  .status.error{color:#ff8a8a}
+  .results{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .result{padding:12px 8px 10px;border:1px solid var(--line);border-radius:18px;background:var(--panel);text-align:center}
+  .result.active{border-color:var(--cyan)}
+  .rlabel{color:var(--muted);font-size:.72rem;font-weight:900;letter-spacing:.11em;text-transform:uppercase}
+  .rvalue{margin-top:7px;font-size:clamp(1.4rem,7vw,1.95rem);font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+  .runit{margin-top:5px;color:var(--muted);font-size:.78rem;font-weight:700}
+  button{width:100%;margin-top:16px;border:0;border-radius:999px;padding:16px 24px;color:#032033;
+    background:linear-gradient(90deg,var(--cyan),var(--green));font:inherit;font-size:1.08rem;font-weight:950;cursor:pointer;
+    -webkit-tap-highlight-color:transparent}
+  button:active{transform:scale(.985)}
+  button:disabled{cursor:wait;opacity:.65}
+  .ghost{margin-top:10px;padding:13px 24px;color:#dceeff;background:var(--panel);border:1px solid var(--line);
+    box-shadow:none;font-size:1rem}
+  .history{margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--panel)}
+  .history[hidden]{display:none}
+  .history-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .history h2{margin:0;font-size:1rem}
+  .clear{width:auto;margin:0;padding:8px 14px;color:#bdefff;background:var(--panel2);font-size:.82rem}
+  .hempty{margin:14px 0 2px;color:var(--muted);text-align:center}
+  .hlist{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:9px}
+  .hitem{padding:12px;border-radius:14px;background:var(--panel2)}
+  .hdate{color:var(--muted);font-size:.78rem;font-weight:700}
+  .hvals{margin-top:5px;display:flex;flex-wrap:wrap;gap:6px 14px;font-weight:850;font-variant-numeric:tabular-nums}
+  .hvals b{color:var(--cyan)}
+  footer{margin-top:auto;padding-top:16px;text-align:center}
+  .pill{display:inline-flex;align-items:center;gap:10px;padding:12px 22px;border:1px solid var(--line);
+    border-radius:999px;color:#dceeff;background:var(--panel);font-size:.95rem;text-decoration:none}
+  .pill strong{color:#fff;letter-spacing:.14em}
+  .diag{margin-top:10px;color:#5f7d95;font-size:.72rem;font-variant-numeric:tabular-nums}
+  @media (max-width:390px){.badge{display:none}.results{gap:7px}}
+</style>
 </head>
 <body>
-  <main>
-    <header>
-      <div class="logo">
-        <img src="../logo.png" alt="Husky branco de perfil, marca da Husky Telecom">
-      </div>
-      <div>
-        <h1>HUSKY <span>TELECOM</span></h1>
-        <p class="subtitle">Teste de velocidade</p>
-      </div>
-      <div class="badge">Uso interno</div>
-    </header>
+<main>
+  <header>
+    <img src="../logo.png" alt="" onerror="this.remove()">
+    <div>
+      <h1>HUSKY <span>TELECOM</span></h1>
+      <p class="subtitle">Teste de velocidade</p>
+    </div>
+    <div class="badge">Uso interno</div>
+  </header>
 
+  <section class="info" aria-label="Horário de Brasília e clima em Luziânia">
+    <div><div id="clock" class="clock">--:--</div><div class="sub">Brasília</div></div>
+    <div class="divider"></div>
+    <div class="weather"><div id="wicon" class="wicon">◐</div>
+      <div><div id="wtemp" class="temp">--°C</div><div id="wtext" class="sub">Luziânia/GO</div></div>
+    </div>
+  </section>
 
-    <section class="info-bar" aria-label="Horário de Brasília e clima em Luziânia">
-      <div><div id="clock" class="info-clock">--:--</div><div class="info-sub">Brasília</div></div>
-      <div class="info-divider"></div>
-      <div class="info-weather"><div id="weatherIcon" class="info-weather-icon">◐</div><div><div id="weatherTemp" class="info-temp">--°C</div><div id="weatherText" class="info-sub">Luziânia/GO</div></div></div>
-    </section>
+  <section class="gauge-wrap" aria-label="Velocidade atual">
+    <canvas id="gauge" role="img" aria-label="Velocímetro"></canvas>
+  </section>
 
-    <section class="gauge-wrap" aria-label="Velocidade atual">
-      <canvas id="gaugeCanvas" width="420" height="420" aria-hidden="true"></canvas>
-      <div class="gauge-center">
-        <div id="phase" class="phase">Pronto</div>
-        <div class="current-spacer" aria-hidden="true"></div>
-        <div id="currentUnit" class="unit">Mbps</div>
-      </div>
-    </section>
+  <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
 
-    <p id="status" class="status" aria-live="polite">Toque em iniciar para testar a conexão.</p>
+  <section class="results" aria-label="Resultados">
+    <article id="pingCard" class="result"><div class="rlabel">Ping</div><div id="ping" class="rvalue">—</div><div class="runit">ms</div></article>
+    <article id="downloadCard" class="result"><div class="rlabel">Download</div><div id="download" class="rvalue">—</div><div class="runit">Mbps</div></article>
+    <article id="uploadCard" class="result"><div class="rlabel">Upload</div><div id="upload" class="rvalue">—</div><div class="runit">Mbps</div></article>
+  </section>
 
-    <section class="results" aria-label="Resultados">
-      <article id="pingCard" class="result">
-        <div class="result-label">Ping</div>
-        <div id="ping" class="result-value">—</div>
-        <div class="result-unit">ms</div>
-      </article>
-      <article id="downloadCard" class="result">
-        <div class="result-label">Download</div>
-        <div id="download" class="result-value">—</div>
-        <div class="result-unit">Mbps</div>
-      </article>
-      <article id="uploadCard" class="result">
-        <div class="result-label">Upload</div>
-        <div id="upload" class="result-value">—</div>
-        <div class="result-unit">Mbps</div>
-      </article>
-    </section>
+  <button id="start" type="button">Iniciar teste</button>
+  <button id="historyBtn" class="ghost" type="button" aria-expanded="false">Ver histórico de testes</button>
+  <section id="historyPanel" class="history" hidden aria-label="Histórico de testes">
+    <div class="history-head"><h2>Histórico neste aparelho</h2><button id="clearHistory" class="clear" type="button">Limpar</button></div>
+    <p id="historyEmpty" class="hempty">Nenhum teste salvo ainda.</p>
+    <ul id="historyList" class="hlist"></ul>
+  </section>
 
-    <button id="start" type="button">Iniciar teste</button>
+  <footer>
+    <a class="pill" href="../apps/"><span>Feito pelo <strong>BETOVI</strong></span><span aria-hidden="true">›</span></a>
+    <div id="diag" class="diag" aria-hidden="true"></div>
+  </footer>
+</main>
 
-    <button id="historyButton" class="history-button" type="button" aria-expanded="false">Ver histórico de testes</button>
-    <section id="historyPanel" class="history" hidden aria-label="Histórico de testes">
-      <div class="history-head"><h2>Histórico neste aparelho</h2><button id="clearHistory" class="clear-history" type="button">Limpar</button></div>
-      <p id="historyEmpty" class="history-empty">Nenhum teste salvo ainda. Faça um teste e ele aparece aqui.</p>
-      <ul id="historyList" class="history-list"></ul>
-    </section>
+<script>
+'use strict';
+/* ============================================================
+   Husky — teste de velocidade leve
+   ------------------------------------------------------------
+   Por que a versão anterior travava no celular:
+   o motor (Cloudflare, ~70 KB) rodava na MESMA thread da tela,
+   lia cada pedaço de até 100 MB de download ali, criava uma
+   string de 50 MB pro upload e recalculava percentil a cada
+   leitura. O velocímetro disputava CPU com a medição.
 
-    <footer>
-      <a class="betovi-pill" href="../apps/" aria-label="Feito pelo Betovi, abrir os apps da Husky Telecom">
-        <svg viewBox="0 0 100 100" aria-hidden="true"><g fill="#31d7ff"><ellipse cx="50" cy="68" rx="24" ry="19"/><ellipse cx="18" cy="42" rx="10" ry="14" transform="rotate(-18 18 42)"/><ellipse cx="38" cy="28" rx="11" ry="15" transform="rotate(-6 38 28)"/><ellipse cx="62" cy="28" rx="11" ry="15" transform="rotate(6 62 28)"/><ellipse cx="82" cy="42" rx="10" ry="14" transform="rotate(18 82 42)"/></g></svg>
-        <span>Feito pelo <strong>BETOVI</strong></span>
-        <span class="arrow" aria-hidden="true">›</span>
-      </a>
-    </footer>
-  </main>
+   Agora:
+   - TODA a medição roda num Web Worker (outra thread).
+   - O Worker só conta bytes (não guarda nada) e manda no
+     máximo 10 mensagens/segundo pra tela.
+   - A tela só desenha: 1 canvas, camada parada pré-desenhada,
+     por quadro só arco + ponteiro + número.
+   - Número contínuo: física de aceleração/freio até o valor
+     medido, sem pular e sem passar do medido.
+   ============================================================ */
 
-  <script type="module">
-    import SpeedTest from '../speedtest.js';
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+// Só pra diagnóstico local: ?api=http://127.0.0.1:PORTA (nunca outro host)
+const apiOverride = params.get('api');
+const API = (apiOverride && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(apiOverride))
+  ? apiOverride : 'https://speed.cloudflare.com';
 
-    const $ = (id) => document.getElementById(id); const PAGE_VERSION = '2026-12-31-9';
-    const startButton = $('start');
-    const status = $('status');
-    const phase = $('phase');
-    const gaugeCanvas = $('gaugeCanvas'); const gaugeCtx = gaugeCanvas.getContext('2d'); let gaugeCenterText = '0'; let gaugeDrawnKey = ''; let gaugeLastDrawAt = 0; let gaugeGradient = null; const gaugeScale = [[0, 0], [5, 0.13], [10, 0.21], [50, 0.37], [100, 0.46], [250, 0.58], [500, 0.71], [750, 0.79], [1000, 0.9]]; function scaleProgress(mbps) { if (mbps <= 0) return 0; for (let i = 1; i < gaugeScale.length; i++) { if (mbps <= gaugeScale[i][0]) { const a = gaugeScale[i - 1]; const b = gaugeScale[i]; const t = (Math.log10(mbps + 1) - Math.log10(a[0] + 1)) / (Math.log10(b[0] + 1) - Math.log10(a[0] + 1)); return a[1] + (b[1] - a[1]) * t; } } return 0.97; } function drawGauge() { const key = gaugeProgress.toFixed(3) + '|' + gaugeCenterText; if (key === gaugeDrawnKey) return; gaugeDrawnKey = key; const c = gaugeCtx; const cx = 210; const cy = 205; const r = 168; const start = Math.PI * 0.8333; const sweep = Math.PI * 1.4444; c.clearRect(0, 0, 420, 420); c.lineCap = 'round'; c.lineWidth = 30; c.strokeStyle = '#232b36'; c.beginPath(); c.arc(cx, cy, r, start, start + sweep); c.stroke(); if (!gaugeGradient) { gaugeGradient = c.createLinearGradient(50, 360, 370, 60); gaugeGradient.addColorStop(0, '#1b6fe0'); gaugeGradient.addColorStop(0.45, '#22b8e6'); gaugeGradient.addColorStop(0.75, '#2fd08c'); gaugeGradient.addColorStop(1, '#7ee787'); } if (gaugeProgress > 0.001) { c.strokeStyle = gaugeGradient; c.beginPath(); c.arc(cx, cy, r, start, start + sweep * Math.min(1, gaugeProgress)); c.stroke(); } c.fillStyle = '#d5e4ee'; c.font = '600 17px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; for (const item of gaugeScale) { const a = start + sweep * item[1]; c.fillText(String(item[0]), cx + Math.cos(a) * (r - 52), cy + Math.sin(a) * (r - 52)); } const na = start + sweep * Math.min(1, Math.max(0, gaugeProgress)); const px = Math.cos(na + Math.PI / 2); const py = Math.sin(na + Math.PI / 2); const tipX = cx + Math.cos(na) * (r - 46); const tipY = cy + Math.sin(na) * (r - 46); const needleGradient = c.createLinearGradient(cx, cy, tipX, tipY); needleGradient.addColorStop(0, 'rgba(215,221,227,0)'); needleGradient.addColorStop(1, '#d7dde3'); c.fillStyle = needleGradient; c.beginPath(); c.moveTo(cx + px * 8, cy + py * 8); c.lineTo(tipX, tipY); c.lineTo(cx - px * 8, cy - py * 8); c.closePath(); c.fill(); c.fillStyle = '#f4fbff'; c.font = '300 ' + (gaugeCenterText.length > 6 ? 46 : 56) + 'px system-ui, sans-serif'; c.fillText(gaugeCenterText, cx, cy + 62); } const currentUnit = $('currentUnit');
-    
-    const circumference = 879.65; const pingEl = $('ping'); const downloadEl = $('download'); const uploadEl = $('upload'); const cards = { ping: $('pingCard'), download: $('downloadCard'), upload: $('uploadCard') }; let activeCardName = ''; let lastUpdateAt = 0; let lastUpdateType = ''; function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+/* ---------------- Worker de medição ----------------
+   Função serializada e rodada em outra thread via Blob,
+   então continua sendo UM arquivo só pra publicar. */
+function workerMain() {
+  const post = m => self.postMessage(m);
+  const now = () => performance.now();
+  let api = 'https://speed.cloudflare.com';
+  let stopped = false;
 
-    let engine = null;
-    let pollTimer = null;
-    let currentPhase = 'idle';
-    let peakDownload = 0;
-    let peakUpload = 0; let gaugeDisplayMbps = 0; let gaugeTargetMbps = 0; let gaugeProgress = 0; let gaugeTargetProgress = 0; let gaugeEffectiveProgress = 0; let gaugeFrame = 0; let gaugeLastTime = 0; let gaugeShowNumber = false; let gaugeSweepPhase = ''; let gaugeSweepStart = 0; let gaugeNumberVelocity = 0; let gaugeProgressVelocity = 0; let gaugeFramesDrawn = 0; let gaugeLongGaps = 0; let gaugePhaseActive = false; let gaugeLastNumberText = ''; const gaugeReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches; function driveGauge(pos, vel, target, vmax, accel, brake, dt) { const dist = target - pos; const dir = dist >= 0 ? 1 : -1; const desired = dir * Math.min(vmax, Math.sqrt(2 * brake * Math.abs(dist))); const dv = desired - vel; const maxDv = accel * dt; vel += Math.max(-maxDv, Math.min(maxDv, dv)); pos += vel * dt; if ((dir > 0 && pos > target) || (dir < 0 && pos < target)) { pos = target; vel = 0; } return [pos, vel]; } function startGaugeSweep(name) { if (gaugeSweepPhase === name) return; gaugeSweepPhase = name; gaugeShowNumber = true; gaugeDisplayMbps = 0; gaugeNumberVelocity = 0; gaugeProgressVelocity = 0; gaugeLastNumberText = ''; gaugePhaseActive = true; startGaugeAnimation(); } function cancelGaugeSweep() { gaugePhaseActive = false; gaugeSweepStart = 0; startGaugeAnimation(); } function resetGaugeAnimation() { gaugeDisplayMbps = 0; gaugeNumberVelocity = 0; gaugeProgressVelocity = 0; gaugeShowNumber = false; gaugeSweepPhase = ''; gaugeSweepStart = 0; gaugeLastNumberText = ''; lastUpdateAt = 0; lastUpdateType = ''; gaugeFramesDrawn = 0; gaugeLongGaps = 0; gaugeLastDrawAt = 0; gaugePhaseActive = false; } function startGaugeAnimation() { if (!gaugeFrame) { gaugeLastTime = performance.now(); gaugeFrame = requestAnimationFrame(stepGaugeAnimation); } } function stepGaugeAnimation(now) { gaugeFrame = 0; if (now - gaugeLastDrawAt < 33) { gaugeFrame = requestAnimationFrame(stepGaugeAnimation); return; } if (gaugeLastDrawAt && now - gaugeLastDrawAt > 66) gaugeLongGaps++; gaugeLastDrawAt = now; gaugeFramesDrawn++; const dt = Math.min(50, Math.max(1, now - gaugeLastTime)); const step = dt / 1000; gaugeLastTime = now; if (gaugeReducedMotion) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } else { const vmax = Math.min(170, 35 + Math.max(gaugeTargetMbps, gaugeDisplayMbps) * 0.22); const driven = driveGauge(gaugeDisplayMbps, gaugeNumberVelocity, gaugeTargetMbps, vmax, 300, 260, step); gaugeDisplayMbps = driven[0]; gaugeNumberVelocity = driven[1]; if (Math.abs(gaugeTargetMbps - gaugeDisplayMbps) < 0.05) { gaugeDisplayMbps = gaugeTargetMbps; gaugeNumberVelocity = 0; } } if (gaugeShowNumber && gaugeTargetMbps > 0) { const text = gaugeDisplayMbps.toFixed(2).replace('.', ','); if (text && text !== gaugeLastNumberText) { gaugeLastNumberText = text; gaugeCenterText = text; } } gaugeEffectiveProgress = gaugePhaseActive && !gaugeReducedMotion ? Math.min(0.97, Math.max(0.92, gaugeTargetProgress + 0.05)) : gaugeTargetProgress; if (gaugeReducedMotion) { gaugeProgress = gaugeTargetProgress; gaugeProgressVelocity = 0; } else { const drivenP = driveGauge(gaugeProgress, gaugeProgressVelocity, gaugeEffectiveProgress, 0.5, 0.85, 0.65, step); gaugeProgress = drivenP[0]; gaugeProgressVelocity = drivenP[1]; if (Math.abs(gaugeEffectiveProgress - gaugeProgress) < 0.0005) { gaugeProgress = gaugeEffectiveProgress; gaugeProgressVelocity = 0; } } drawGauge(); if (gaugeProgress !== gaugeEffectiveProgress || gaugeDisplayMbps !== gaugeTargetMbps || gaugeProgressVelocity !== 0 || gaugeNumberVelocity !== 0) { gaugeFrame = requestAnimationFrame(stepGaugeAnimation); } }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-    // Ordem igual à do Speedtest: primeiro o ping inteiro, depois todo o
-    // download e só no fim todo o upload. Nada de intercalar as fases.
-    const measurements = [
-      { type: 'latency', numPackets: 1 },
-      { type: 'latency', numPackets: 12 },
-      { type: 'download', bytes: 1e5, count: 4 },
-      { type: 'download', bytes: 1e6, count: 4 },
-      { type: 'download', bytes: 1e7, count: 3 },
-      { type: 'download', bytes: 2.5e7, count: 2 },
-      { type: 'download', bytes: 1e8, count: 1 },
-      { type: 'upload', bytes: 1e5, count: 4 },
-      { type: 'upload', bytes: 1e6, count: 3 },
-      { type: 'upload', bytes: 1e7, count: 2 },
-      { type: 'upload', bytes: 2.5e7, count: 2 },
-      { type: 'upload', bytes: 5e7, count: 1 }
-    ];
-
-    function formatMbps(bps) {
-      if (!Number.isFinite(bps) || bps <= 0) return null;
-      const mbps = bps / 1e6;
-      return mbps >= 100 ? Math.round(mbps).toString() : mbps.toFixed(1).replace('.', ',');
-    }
-
-    function setGauge(mbps) {
-      const safe = Number.isFinite(mbps) && mbps > 0 ? mbps : 0;
-      // Escala logarítmica: o ponteiro anda bem tanto em plano baixo quanto em gigabit.
-      gaugeTargetMbps = safe; gaugeTargetProgress = scaleProgress(safe); gaugeShowNumber = currentPhase === 'download' || currentPhase === 'upload'; startGaugeAnimation();
-      /* O desenho é feito quadro a quadro em stepGaugeAnimation. */
-    }
-
-    function setActiveCard(name) {
-      if (activeCardName === (name || '')) return; if (activeCardName) cards[activeCardName].classList.remove('active'); activeCardName = name || '';
-      if (name) cards[name].classList.add('active');
-    }
-
-    function readResults(results, type) {
-      let ping = null;
-      let download = null;
-      let upload = null;
-      try { if (!type || type === 'latency') ping = results.getUnloadedLatency(); } catch {}
-      try { if (!type || type === 'download') download = results.getDownloadBandwidth(); } catch {}
-      try { if (!type || type === 'upload') upload = results.getUploadBandwidth(); } catch {}
-      return { ping, download, upload };
-    }
-
-    function update(results, type = currentPhase, force = false) { const nowMs = performance.now(); if (!force && type === lastUpdateType && nowMs - lastUpdateAt < 250) return; lastUpdateAt = nowMs; lastUpdateType = type;
-      const { ping, download, upload } = readResults(results, type);
-
-      if (Number.isFinite(ping) && ping > 0) setText(pingEl, String(Math.round(ping)));
-      // O resultado do teste é o maior valor que a conexão bateu
-      // durante a medição, não a média final.
-      if (Number.isFinite(download) && download > peakDownload) peakDownload = download;
-      if (Number.isFinite(upload) && upload > peakUpload) peakUpload = upload;
-      const downloadText = formatMbps(peakDownload || download);
-      const uploadText = formatMbps(peakUpload || upload);
-      if (downloadText) setText(downloadEl, downloadText);
-      if (uploadText) setText(uploadEl, uploadText);
-
-      if (type === 'latency') {
-        currentPhase = 'latency';
-        setText(phase, 'Ping');
-        gaugeCenterText = Number.isFinite(ping) && ping > 0 ? String(Math.round(ping)) : '…'; gaugeLastNumberText = ''; drawGauge();
-        setText(currentUnit, 'ms');
-        setGauge(0);
-        setActiveCard('ping');
-        setText(status, '1 de 3 — medindo o ping…');
-      } else if (type === 'upload') {
-        currentPhase = 'upload';
-        setText(phase, 'Upload'); startGaugeSweep('upload');
-        if (!uploadText) { gaugeCenterText = '…'; drawGauge(); }
-        setText(currentUnit, 'Mbps');
-        setGauge((peakUpload || upload) / 1e6);
-        setActiveCard('upload');
-        setText(status, '3 de 3 — medindo o upload…');
-      } else if (type === 'download') {
-        currentPhase = 'download';
-        setText(phase, 'Download'); startGaugeSweep('download');
-        if (!downloadText) { gaugeCenterText = '…'; drawGauge(); }
-        setText(currentUnit, 'Mbps');
-        setGauge((peakDownload || download) / 1e6);
-        setActiveCard('download');
-        setText(status, '2 de 3 — medindo o download…');
-      }
-    }
-
-
-    function finish(results) {
-      clearInterval(pollTimer);
-      update(results, 'download', true);
-      const { ping, download: finalDownload, upload: finalUpload } = readResults(results);
-      const download = Math.max(peakDownload, finalDownload || 0) || finalDownload;
-      const upload = Math.max(peakUpload, finalUpload || 0) || finalUpload;
-      $('download').textContent = formatMbps(download) || '—';
-      $('upload').textContent = formatMbps(upload) || '—';
-      phase.textContent = 'Resultado'; cancelGaugeSweep();
-      if (!download) { gaugeCenterText = '—'; drawGauge(); }
-      currentUnit.textContent = 'Mbps download';
-      setGauge(download / 1e6);
-      setActiveCard(null);
-      status.classList.remove('error');
-      status.textContent = Number.isFinite(ping) && download && upload
-        ? 'Teste concluído.'
-        : 'Teste concluído, mas algum resultado não foi medido.';
-      status.title = 'Quadros desenhados: ' + gaugeFramesDrawn + '; intervalos acima de 66ms: ' + gaugeLongGaps; saveHistory(ping, download, upload); saveHistory(ping, download, upload);
-      startButton.disabled = false;
-      startButton.textContent = 'Testar novamente';
-    }
-
-    function fail(message) {
-      clearInterval(pollTimer);
-      phase.textContent = 'Erro'; cancelGaugeSweep();
-      status.classList.add('error');
-      status.textContent = message || 'Não deu para concluir o teste. Confira a conexão e tente de novo.';
-      startButton.disabled = false;
-      startButton.textContent = 'Tentar novamente';
-      setActiveCard(null);
-    }
-
-
-
-    function updateClock(){
-      $('clock').textContent = new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(new Date());
-    }
-    updateClock(); setInterval(updateClock, 10000);
-    async function updateWeather(){
-      try{
-        const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=-16.2527&longitude=-47.9503&current=temperature_2m,weather_code&timezone=America%2FSao_Paulo');
-        const data = await r.json();
-        const code = data.current.weather_code;
-        const map = [[0,'☀️','Ensolarado'],[1,'🌤️','Quase limpo'],[2,'⛅','Parcialmente nublado'],[3,'☁️','Nublado'],[45,'🌫️','Neblina'],[48,'🌫️','Neblina'],[51,'🌦️','Garoa'],[53,'🌦️','Garoa'],[55,'🌦️','Garoa'],[61,'🌧️','Chuva fraca'],[63,'🌧️','Chuva'],[65,'🌧️','Chuva forte'],[80,'🌦️','Pancadas de chuva'],[81,'🌧️','Pancadas de chuva'],[82,'⛈️','Chuva forte'],[95,'⛈️','Trovoada'],[96,'⛈️','Trovoada'],[99,'⛈️','Trovoada']];
-        const found = map.find(([c])=>c===code) || [null,'🌡️','Agora'];
-        $('weatherIcon').textContent = found[1];
-        $('weatherTemp').textContent = `${Math.round(data.current.temperature_2m)}°C`;
-        $('weatherText').textContent = `Luziânia/GO · ${found[2]}`;
-      }catch{ $('weatherText').textContent='Luziânia/GO'; }
-    }
-    updateWeather(); setInterval(updateWeather, 15*60*1000);
-    const historyKey = 'husky-telecom-speedtest-history';
-    function loadHistory(){ try { const v=JSON.parse(localStorage.getItem(historyKey)||'[]'); return Array.isArray(v)?v:[]; } catch { return []; } }
-    function renderHistory(){
-      const items=loadHistory(); const list=$('historyList'); list.innerHTML='';
-      $('historyEmpty').hidden=items.length>0; $('clearHistory').hidden=items.length===0;
-      for(const item of items){
-        const li=document.createElement('li'); li.className='history-item';
-        const date=new Date(item.date).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
-        li.innerHTML=`<div class="history-date">${date}</div><div class="history-values"><span>Ping <b>${item.ping} ms</b></span><span>Download <b>${item.download} Mbps</b></span><span>Upload <b>${item.upload} Mbps</b></span></div>`;
-        list.appendChild(li);
-      }
-    }
-    function saveHistory(ping,download,upload){
-      if(!(Number.isFinite(ping)&&download&&upload)) return;
-      const items=loadHistory();
-      items.unshift({date:new Date().toISOString(),ping:Math.round(ping),download:formatMbps(download),upload:formatMbps(upload)});
-      try{localStorage.setItem(historyKey,JSON.stringify(items.slice(0,30)));}catch{}
-      renderHistory();
-    }
-    $('historyButton').addEventListener('click',()=>{
-      const panel=$('historyPanel'); panel.hidden=!panel.hidden;
-      $('historyButton').setAttribute('aria-expanded',String(!panel.hidden));
-      $('historyButton').textContent=panel.hidden?'Ver histórico de testes':'Esconder histórico';
-      if(!panel.hidden) renderHistory();
-    });
-    $('clearHistory').addEventListener('click',()=>{ try{localStorage.removeItem(historyKey);}catch{} renderHistory(); });
-    drawGauge(); startButton.addEventListener('click', () => {
-      $('ping').textContent = '—';
-      $('download').textContent = '—';
-      $('upload').textContent = '—';
-      gaugeCenterText = '…'; drawGauge();
-      setText(currentUnit, 'Mbps');
-      setText(phase, 'Ping');
-      status.classList.remove('error');
-      setText(status, '1 de 3 — medindo o ping…');
-      startButton.disabled = true;
-      startButton.textContent = 'Testando…';
-      setGauge(0);
-      peakDownload = 0; resetGaugeAnimation();
-      peakUpload = 0;
-      currentPhase = 'latency';
-
+  async function ping() {
+    const samples = [];
+    // 1 de aquecimento (abre conexão/TLS) + 8 medidos
+    for (let i = 0; i < 9 && !stopped; i++) {
+      const t0 = now();
       try {
-        engine = new SpeedTest({
-          autoStart: false,
-          measurements,
-          bandwidthFinishRequestDuration: 750,
-          abortRequestDuration: 6000,
-          measureDownloadLoadedLatency: false,
-          measureUploadLoadedLatency: false
-        });
+        const r = await fetch(api + '/__down?bytes=0&r=' + Math.random(),
+          { cache: 'no-store' });
+        await r.arrayBuffer();
+      } catch (e) { if (i === 0) throw e; continue; }
+      const dt = now() - t0;
+      if (i > 0) samples.push(dt);
+      post({ type: 'live', phase: 'ping', mbps: 0,
+             ping: samples.length ? median(samples) : dt });
+    }
+    if (!samples.length) throw new Error('ping');
+    return median(samples);
+  }
+  function median(a) {
+    const s = a.slice().sort((x, y) => x - y);
+    return s[Math.floor(s.length / 2)];
+  }
 
-        engine.onResultsChange = ({ type }) => update(engine.results, type);
-        engine.onFinish = (results) => finish(results);
-        engine.onError = (error) => {
-          // Erros isolados de uma medição não precisam derrubar o teste inteiro.
-          console.warn('Speedtest:', error);
-        };
-
-        pollTimer = setInterval(() => {
-          if (engine && engine.isRunning) update(engine.results, currentPhase);
-        }, 500);
-
-        engine.play();
-      } catch (error) {
-        console.error(error);
-        fail('Não deu para iniciar o teste neste navegador.');
+  /* Janela de medição: ignora o 1º segundo (rampa), mede bytes/tempo
+     do resto. Ao vivo: velocidade dos últimos ~800 ms. */
+  function makeMeter(phase, durationMs) {
+    const t0 = now();
+    let total = 0, baseBytes = null, baseTime = 0, firstByte = 0;
+    const ring = []; // [t, total]
+    let lastPost = 0;
+    return {
+      add(n) {
+        if (!firstByte) firstByte = now();
+        total += n;
+        const t = now();
+        if (baseBytes === null && t - firstByte >= 1000) {
+          baseBytes = total; baseTime = t;
+        }
+        if (!ring.length || t - ring[ring.length - 1][0] >= 50) {
+          ring.push([t, total]);
+          while (ring.length > 2 && t - ring[0][0] > 900) ring.shift();
+        }
+        if (t - lastPost >= 100) { // no máx. 10 msg/s pra tela
+          lastPost = t;
+          let mbps = 0;
+          if (ring.length > 1) {
+            const [ta, ba] = ring[0], [tb, bb] = ring[ring.length - 1];
+            if (tb > ta) mbps = (bb - ba) * 8 / ((tb - ta) / 1000) / 1e6;
+          }
+          post({ type: 'live', phase, mbps });
+        }
+      },
+      get total() { return total; },
+      get elapsed() { return now() - t0; },
+      done() {
+        const t = now();
+        if (baseBytes === null) { // conexão muito lenta: usa tudo
+          return firstByte ? total * 8 / ((t - firstByte) / 1000) / 1e6 : 0;
+        }
+        return (total - baseBytes) * 8 / ((t - baseTime) / 1000) / 1e6;
+      },
+      shouldStop() {
+        const e = now() - t0;
+        if (e >= durationMs) return true;
+        // Link rápido: já mediu o bastante, não gasta dados à toa
+        if (e >= 5000 && total >= 250e6) return true;
+        return false;
       }
+    };
+  }
+
+  async function download() {
+    const meter = makeMeter('download', 8000);
+    const STREAMS = 4, CHUNK = 25e6;
+    async function stream() {
+      while (!stopped && !meter.shouldStop()) {
+        const ctrl = new AbortController();
+        const killer = setInterval(() => {
+          if (stopped || meter.shouldStop()) ctrl.abort();
+        }, 200);
+        try {
+          const r = await fetch(api + '/__down?bytes=' + CHUNK + '&r=' + Math.random(),
+            { cache: 'no-store', signal: ctrl.signal });
+          if (!r.ok || !r.body) throw new Error('down ' + r.status);
+          const reader = r.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            meter.add(value.length); // só conta, não guarda
+            if (meter.shouldStop()) { try { await reader.cancel(); } catch (e) {} break; }
+          }
+        } catch (e) {
+          if (stopped || meter.shouldStop()) break;
+          await sleep(300);
+        } finally { clearInterval(killer); }
+      }
+    }
+    await Promise.all(Array.from({ length: STREAMS }, stream));
+    return meter.done();
+  }
+
+  function upload() {
+    return new Promise((resolve, reject) => {
+      const meter = makeMeter('upload', 8000);
+      const STREAMS = 3;
+      // Payload gerado UMA vez, aqui no Worker (nunca na tela)
+      const payload = new Blob([new Uint8Array(8e6)], { type: 'application/octet-stream' });
+      let finished = 0, failed = 0;
+      const xhrs = [];
+      function stream() {
+        if (stopped || meter.shouldStop()) return end();
+        const xhr = new XMLHttpRequest();
+        xhrs.push(xhr);
+        let sent = 0;
+        xhr.open('POST', api + '/__up?r=' + Math.random(), true);
+        xhr.upload.onprogress = e => {
+          const d = e.loaded - sent; sent = e.loaded;
+          if (d > 0) meter.add(d);
+          if (meter.shouldStop() || stopped) xhr.abort();
+        };
+        xhr.onload = () => stream();
+        xhr.onerror = () => { failed++; end(); };
+        xhr.onabort = () => end();
+        xhr.send(payload);
+      }
+      function end() {
+        if (++finished >= STREAMS) {
+          if (failed === STREAMS && meter.total === 0) reject(new Error('upload'));
+          else resolve(meter.done());
+        }
+      }
+      const guard = setInterval(() => {
+        if (stopped || meter.shouldStop()) {
+          clearInterval(guard);
+          xhrs.forEach(x => { try { x.abort(); } catch (e) {} });
+        }
+      }, 200);
+      for (let i = 0; i < STREAMS; i++) stream();
     });
-  </script>
+  }
+
+  self.onmessage = async e => {
+    if (e.data.type === 'stop') { stopped = true; return; }
+    if (e.data.type !== 'start') return;
+    api = e.data.api || api;
+    stopped = false;
+    try {
+      post({ type: 'phase', phase: 'ping' });
+      const p = await ping();
+      post({ type: 'result', phase: 'ping', ping: p });
+      if (stopped) return;
+      post({ type: 'phase', phase: 'download' });
+      const d = await download();
+      post({ type: 'result', phase: 'download', mbps: d });
+      if (stopped) return;
+      post({ type: 'phase', phase: 'upload' });
+      const u = await upload();
+      post({ type: 'result', phase: 'upload', mbps: u });
+      post({ type: 'done', ping: p, download: d, upload: u });
+    } catch (err) {
+      post({ type: 'error', message: String(err && err.message || err) });
+    }
+  };
+}
+
+/* ---------------- Velocímetro (só desenho) ---------------- */
+const canvas = $('gauge');
+const ctx = canvas.getContext('2d', { alpha: true });
+const MARKS = [0, 5, 10, 50, 100, 250, 500, 750, 1000];
+const START = Math.PI * 0.75, SWEEP = Math.PI * 1.5; // arco de 270°
+const frac = v => Math.min(1, Math.log10(1 + Math.max(0, v) / 5) / Math.log10(201));
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let W = 0, H = 0, cx = 0, cy = 0, R = 0, arcGrad = null, staticLayer = null;
+
+function buildStatic() {
+  staticLayer = document.createElement('canvas');
+  staticLayer.width = canvas.width; staticLayer.height = canvas.height;
+  const c = staticLayer.getContext('2d');
+  const dpr = canvas.width / W;
+  c.scale(dpr, dpr);
+  // trilha
+  c.beginPath();
+  c.arc(cx, cy, R, START, START + SWEEP);
+  c.strokeStyle = '#1b3049';
+  c.lineWidth = R * 0.085;
+  c.lineCap = 'round';
+  c.stroke();
+  // marcações + escala
+  c.fillStyle = '#7e9ab2';
+  c.font = `600 ${Math.max(10, R * 0.072)}px system-ui,sans-serif`;
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const m of MARKS) {
+    const a = START + frac(m) * SWEEP;
+    const r1 = R - R * 0.115, r2 = R - R * 0.075;
+    c.beginPath();
+    c.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    c.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+    c.strokeStyle = '#33506e'; c.lineWidth = 2; c.stroke();
+    const rl = R - R * 0.20;
+    c.fillText(String(m), cx + Math.cos(a) * rl, cy + Math.sin(a) * rl);
+  }
+  arcGrad = ctx.createLinearGradient(cx - R, cy + R, cx + R, cy - R);
+  arcGrad.addColorStop(0, '#1a8cff');
+  arcGrad.addColorStop(0.55, '#2fd4ff');
+  arcGrad.addColorStop(1, '#2fe6a8');
+}
+
+function resize() {
+  const box = canvas.getBoundingClientRect();
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  W = box.width; H = box.height;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  cx = W / 2; cy = H / 2; R = Math.min(W, H) * 0.44;
+  buildStatic();
+  draw();
+}
+
+const fmt = v => v >= 100 ? v.toFixed(1).replace('.', ',')
+               : v.toFixed(2).replace('.', ',');
+
+let shown = 0;        // valor exibido (contínuo)
+let velocity = 0;
+let target = 0;       // valor medido (alvo)
+let phaseLabel = 'PRONTO';
+let unitLabel = 'Mbps';
+let raf = 0, lastT = 0;
+let frames = 0, longFrames = 0, maxGap = 0, counting = false;
+
+function draw() {
+  const dpr = canvas.width / W;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(staticLayer, 0, 0, W, H);
+  const f = frac(shown);
+  const a = START + f * SWEEP;
+  if (f > 0.001) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, START, a);
+    ctx.strokeStyle = arcGrad;
+    ctx.lineWidth = R * 0.085;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+  // ponteiro em cunha fina (sem cubo por cima do número)
+  const px = Math.cos(a), py = Math.sin(a);
+  const tipR = R - R * 0.13, baseR = R * 0.30, half = R * 0.022;
+  ctx.beginPath();
+  ctx.moveTo(cx + px * tipR, cy + py * tipR);
+  ctx.lineTo(cx + px * baseR - py * half, cy + py * baseR + px * half);
+  ctx.lineTo(cx + px * baseR + py * half, cy + py * baseR - px * half);
+  ctx.closePath();
+  ctx.fillStyle = '#eaf6ff';
+  ctx.fill();
+  // fase / número / unidade
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#2fd4ff';
+  ctx.font = `800 ${Math.max(11, R * 0.085)}px system-ui,sans-serif`;
+  ctx.fillText(phaseLabel, cx, cy - R * 0.42);
+  ctx.fillStyle = '#f2f8fd';
+  ctx.font = `300 ${R * 0.46}px system-ui,sans-serif`;
+  ctx.fillText(fmt(shown), cx, cy + R * 0.10);
+  ctx.fillStyle = '#93aec4';
+  ctx.font = `700 ${Math.max(11, R * 0.085)}px system-ui,sans-serif`;
+  ctx.fillText(unitLabel, cx, cy + R * 0.42);
+}
+
+/* Física tipo carro: acelera, ganha velocidade e freia ao chegar.
+   Nunca passa do valor medido e nunca pula. */
+function tick(t) {
+  raf = requestAnimationFrame(tick);
+  const dt = Math.min(0.05, (t - lastT) / 1000 || 0.016);
+  lastT = t;
+  if (counting) {
+    frames++;
+    const gap = dt * 1000;
+    if (gap > 50) longFrames++;
+    if (gap > maxGap) maxGap = gap;
+  }
+  if (reduced) { shown = target; velocity = 0; }
+  else {
+    const diff = target - shown;
+    const accel = diff * 55 - velocity * 15;     // mola amortecida
+    velocity += accel * dt;
+    const maxV = Math.max(150, target * 3);    // teto de velocidade
+    velocity = Math.max(-maxV, Math.min(maxV, velocity));
+    shown += velocity * dt;
+    if ((diff > 0 && shown > target) || (diff < 0 && shown < target)) {
+      shown = target; velocity = 0;              // não passa do medido
+    }
+    if (Math.abs(diff) < 0.05 && Math.abs(velocity) < 2) {
+      shown = target; velocity = 0;
+    }
+  }
+  draw();
+  if (!counting && shown === target && velocity === 0) {
+    cancelAnimationFrame(raf); raf = 0; // parado: zero CPU
+  }
+}
+function wake() {
+  if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(tick); }
+}
+
+/* ---------------- Ligação com o Worker ---------------- */
+const startBtn = $('start'), statusEl = $('status');
+let worker = null, running = false;
+const results = { ping: null, download: null, upload: null };
+const cardText = {};
+function setCard(id, text) {
+  if (cardText[id] !== text) { cardText[id] = text; $(id).textContent = text; }
+}
+function setActive(name) {
+  for (const n of ['ping', 'download', 'upload'])
+    $(n + 'Card').classList.toggle('active', n === name);
+}
+const PHASE_UI = {
+  ping:     ['PING', '1 de 3 — medindo o ping…'],
+  download: ['DOWNLOAD', '2 de 3 — medindo o download…'],
+  upload:   ['UPLOAD', '3 de 3 — medindo o upload…']
+};
+
+function onWorkerMessage(e) {
+  const m = e.data;
+  if (m.type === 'phase') {
+    phaseLabel = PHASE_UI[m.phase][0];
+    statusEl.textContent = PHASE_UI[m.phase][1];
+    setActive(m.phase);
+    if (m.phase !== 'ping') { target = 0; unitLabel = 'Mbps'; }
+    else unitLabel = 'ms';
+    wake();
+  } else if (m.type === 'live') {
+    if (m.phase === 'ping') {
+      target = m.ping || 0;
+      if (m.ping) setCard('ping', String(Math.round(m.ping)));
+    } else {
+      target = m.mbps || 0;
+      setCard(m.phase, String(Math.round(m.mbps || 0)));
+    }
+    wake();
+  } else if (m.type === 'result') {
+    if (m.phase === 'ping') {
+      results.ping = m.ping;
+      setCard('ping', String(Math.round(m.ping)));
+    } else {
+      results[m.phase] = m.mbps;
+      setCard(m.phase, fmt(m.mbps));
+      target = m.mbps;
+    }
+    wake();
+  } else if (m.type === 'done') {
+    finish(m);
+  } else if (m.type === 'error') {
+    fail();
+  }
+}
+
+function finish(m) {
+  running = false; counting = false;
+  phaseLabel = 'RESULTADO'; unitLabel = 'Mbps download';
+  target = m.download;
+  setCard('ping', String(Math.round(m.ping)));
+  setCard('download', fmt(m.download));
+  setCard('upload', fmt(m.upload));
+  setActive(null);
+  statusEl.classList.remove('error');
+  statusEl.textContent = 'Teste concluído.';
+  canvas.setAttribute('aria-label',
+    `Resultado: ping ${Math.round(m.ping)} ms, download ${fmt(m.download)} Mbps, upload ${fmt(m.upload)} Mbps`);
+  $('diag').textContent =
+    `quadros ${frames} · travadas >50ms: ${longFrames} · maior pausa ${Math.round(maxGap)}ms`;
+  saveHistory(m);
+  startBtn.disabled = false;
+  startBtn.textContent = 'Testar novamente';
+  wake();
+  if (worker) { worker.terminate(); worker = null; }
+}
+
+function fail() {
+  running = false; counting = false;
+  phaseLabel = 'ERRO'; target = 0;
+  statusEl.classList.add('error');
+  statusEl.textContent = 'Não deu para concluir o teste. Confira a conexão e tente de novo.';
+  setActive(null);
+  startBtn.disabled = false;
+  startBtn.textContent = 'Tentar novamente';
+  wake();
+  if (worker) { worker.terminate(); worker = null; }
+}
+
+startBtn.addEventListener('click', () => {
+  if (running) return;
+  running = true;
+  results.ping = results.download = results.upload = null;
+  setCard('ping', '—'); setCard('download', '—'); setCard('upload', '—');
+  shown = 0; velocity = 0; target = 0;
+  frames = 0; longFrames = 0; maxGap = 0; counting = true;
+  $('diag').textContent = '';
+  statusEl.classList.remove('error');
+  startBtn.disabled = true;
+  startBtn.textContent = 'Testando…';
+  try {
+    const blob = new Blob([`(${workerMain.toString()})()`],
+      { type: 'text/javascript' });
+    worker = new Worker(URL.createObjectURL(blob));
+    worker.onmessage = onWorkerMessage;
+    worker.onerror = fail;
+    worker.postMessage({ type: 'start', api: API });
+    wake();
+  } catch (err) {
+    fail();
+  }
+});
+
+/* ---------------- Relógio, clima, histórico (leves) ---------------- */
+function clock() {
+  $('clock').textContent = new Intl.DateTimeFormat('pt-BR',
+    { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
+    .format(new Date());
+}
+clock(); setInterval(clock, 10000);
+
+(async function weather() {
+  try {
+    const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=-16.2527&longitude=-47.9503&current=temperature_2m,weather_code&timezone=America%2FSao_Paulo');
+    const d = await r.json();
+    const code = d.current.weather_code;
+    const map = [[0,'☀️','Ensolarado'],[1,'🌤️','Quase limpo'],[2,'⛅','Parcialmente nublado'],[3,'☁️','Nublado'],[45,'🌫️','Neblina'],[48,'🌫️','Neblina'],[51,'🌦️','Garoa'],[53,'🌦️','Garoa'],[55,'🌦️','Garoa'],[61,'🌧️','Chuva fraca'],[63,'🌧️','Chuva'],[65,'🌧️','Chuva forte'],[80,'🌦️','Pancadas de chuva'],[81,'🌧️','Pancadas de chuva'],[82,'⛈️','Chuva forte'],[95,'⛈️','Trovoada'],[96,'⛈️','Trovoada'],[99,'⛈️','Trovoada']];
+    const f = map.find(([c]) => c === code) || [null, '🌡️', 'Agora'];
+    $('wicon').textContent = f[1];
+    $('wtemp').textContent = Math.round(d.current.temperature_2m) + '°C';
+    $('wtext').textContent = 'Luziânia/GO · ' + f[2];
+  } catch (e) { /* clima é enfeite: silêncio */ }
+})();
+
+const HKEY = 'husky-telecom-speedtest-history';
+const loadHistory = () => {
+  try { const v = JSON.parse(localStorage.getItem(HKEY) || '[]');
+        return Array.isArray(v) ? v : []; } catch (e) { return []; }
+};
+function renderHistory() {
+  const items = loadHistory(), list = $('historyList');
+  list.textContent = '';
+  $('historyEmpty').hidden = items.length > 0;
+  $('clearHistory').hidden = items.length === 0;
+  for (const it of items) {
+    const li = document.createElement('li'); li.className = 'hitem';
+    const date = new Date(it.date).toLocaleString('pt-BR',
+      { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    li.innerHTML = `<div class="hdate">${date}</div><div class="hvals">
+      <span>Ping <b>${it.ping} ms</b></span>
+      <span>Download <b>${it.download} Mbps</b></span>
+      <span>Upload <b>${it.upload} Mbps</b></span></div>`;
+    list.appendChild(li);
+  }
+}
+function saveHistory(m) {
+  const items = loadHistory();
+  items.unshift({ date: new Date().toISOString(), ping: Math.round(m.ping),
+                  download: fmt(m.download), upload: fmt(m.upload) });
+  try { localStorage.setItem(HKEY, JSON.stringify(items.slice(0, 30))); } catch (e) {}
+  renderHistory();
+}
+$('historyBtn').addEventListener('click', () => {
+  const p = $('historyPanel');
+  p.hidden = !p.hidden;
+  $('historyBtn').setAttribute('aria-expanded', String(!p.hidden));
+  $('historyBtn').textContent = p.hidden ? 'Ver histórico de testes' : 'Esconder histórico';
+  if (!p.hidden) renderHistory();
+});
+$('clearHistory').addEventListener('click', () => {
+  try { localStorage.removeItem(HKEY); } catch (e) {}
+  renderHistory();
+});
+renderHistory();
+
+let resizeTimer = 0;
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(resize, 120);
+});
+resize();
+
+if (params.get('auto') === '1') startBtn.click(); // diagnóstico
+</script>
 </body>
 </html>
