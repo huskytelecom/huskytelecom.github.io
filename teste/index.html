@@ -559,24 +559,24 @@ function tick(t) {
     // ping não sobe como download: ponteiro pulsa embaixo, suave
     if (pulseStartT == null) pulseStartT = t;
     const ph = (t - pulseStartT) / 1000 * Math.PI * 2 * 1.25; // 1,25 Hz
-    pulseValue = 10 + 22 * (0.5 - 0.5 * Math.cos(ph)); // 10..32, ida e volta macia
+    pulseValue = reduced ? 18 : 10 + 22 * (0.5 - 0.5 * Math.cos(ph)); // 10..32, ida e volta macia
     shown = 0; velocity = 0;
-  } else if (reduced) {
-    shown = monotonic ? Math.max(shown, targetRaw) : targetRaw;
-    target = targetRaw; velocity = 0;
   } else if (monotonic) {
     target = targetRaw;
     const remaining = Math.max(0, targetRaw - shown);
-    /* Contando TODOS os números: o passo de cada quadro é no máximo
-       0,98 Mbps, então o inteiro exibido sobe de 1 em 1, nunca pula
-       (a 60 fps são ~59 Mbps/s no talo, rápido mas mostrando todos).
-       Arranca acelerando igual carro, segura no talo forçando pra
-       bater mais, e freia macio perto do alvo. Nunca desce, nunca
-       passa do medido. */
+    /* Contando TODOS os números, sem salto: rampa controlada POR TEMPO,
+       igual em monitor de 60, 144 ou 240 Hz e também com "reduzir
+       movimento" ligado (antes esse modo pulava direto pro medido:
+       0 -> 335 de uma vez). Teto de 52 Mbps/s: rápido, mas dá pra ver
+       a contagem subindo número a número desde o zero (335 leva ~7 s,
+       dentro da fase de 8 s). Passo por quadro <= 0,98 garante que o
+       inteiro nunca pula, mesmo se um quadro atrasar. Arranca
+       acelerando igual carro, força no talo e freia macio no alvo.
+       Nunca desce, nunca passa do medido. */
     const maxStep = 0.98;
-    const maxVel = maxStep / dt;
-    const desired = Math.min(maxVel, Math.max(10, remaining * 1.6));
-    velocity += (desired - velocity) * (1 - Math.exp(-dt / 0.25));
+    const maxVel = Math.min(52, maxStep / dt);
+    const desired = Math.min(maxVel, Math.max(9, remaining * 1.2));
+    velocity += (desired - velocity) * (1 - Math.exp(-dt / 0.45));
     if (!(velocity > 0)) velocity = 0;
     if (velocity > maxVel) velocity = maxVel;
     const step = Math.min(velocity * dt, maxStep, remaining);
@@ -590,6 +590,8 @@ function tick(t) {
     if (settleWaiter && shown >= targetRaw - 1e-9) {
       const done = settleWaiter.resolve; settleWaiter = null; done();
     }
+  } else if (reduced) {
+    shown = targetRaw; target = targetRaw; velocity = 0;
   } else {
     // resultado parado: alvo suavizado + mola amortecida
     target += (targetRaw - target) * (1 - Math.exp(-dt / 0.18));
@@ -649,10 +651,10 @@ function animateShownTo(to, dur) {
   });
 }
 /* Espera o número contar até o resultado da fase (um a um) antes
-   de trocar: nenhum número pulado, mesmo que demore um pouco mais
-   em velocidade muito alta (a 60 fps são ~59 números por segundo). */
+   de trocar: nenhum número pulado, mesmo com "reduzir movimento"
+   ligado — a rampa de 52 Mbps/s é a contagem visível pedida. */
 function settleShown(maxMs) {
-  if (reduced || shown >= targetRaw - 1e-9) return Promise.resolve();
+  if (shown >= targetRaw - 1e-9) return Promise.resolve();
   return new Promise(resolve => {
     settleWaiter = { deadline: null, maxMs: maxMs || 0, resolve };
     wake();
