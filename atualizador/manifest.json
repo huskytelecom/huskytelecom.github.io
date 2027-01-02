@@ -1,14 +1,14 @@
 {
-  "version": "sync-leve-26-remoto-rapido",
+  "version": "sync-leve-27-auditoria",
   "base": "https://huskytelecom.github.io/atualizador/",
   "files": [
     {
       "path": "Atualizar-Servidor-Husky.bat",
-      "sha256": "68ad9b8f62aa4765267449319a20367965870710bfd79de4a4320c273045080a"
+      "sha256": "398955a490fca01c9b16055ca9d703e8139152443f1fc59489c43ec3da389656"
     },
     {
       "path": "server/MANIFEST-SHA256.txt",
-      "sha256": "6b5b6974ddca476e7a23865e6786007f915c7af66d53edd6909be48e2e349f5e"
+      "sha256": "83840dd4c5fd59bcefe33b33256077af4ea78231f5b4cc9168e297499091b739"
     },
     {
       "path": "server/migrations/0001_init.sql",
@@ -116,7 +116,7 @@
     },
     {
       "path": "server/src/index.js",
-      "sha256": "b1526fa2ba00364d62fab91c411f13cc4be4e58883afde3039ade98b184ff241"
+      "sha256": "d5c55ff0ec78aef74ce93f0a75241757570ad895baeb1e91c7fb55b545b87c71"
     },
     {
       "path": "server/src/optical.js",
