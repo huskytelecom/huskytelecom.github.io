@@ -49,7 +49,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-26-remoto-rapido";
+const SERVER_VERSION = "sync-leve-27-auditoria";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -5109,9 +5109,11 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
   // sessão (só para terminar o que já foi entregue à RB).
   // Prazo por tipo: imagem/fonte nao segura a fila por 120s;
   // CSS/JS 45s; pagina/login/POST mantem o prazo cheio.
+  // sync-leve-27: css/js grande (fetch cortado + arquivo + pedacos)
+  // estourava os 45s na fila e o resultado chegava vencido (410).
   const ttlMs = /\.(?:png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|eot|avif|bmp)$/i.test(path)
-    ? 25000
-    : /\.(?:css|m?js)$/i.test(path) ? 45000 : PROXY_REQUEST_TTL_MS;
+    ? 45000
+    : /\.(?:css|m?js)$/i.test(path) ? 90000 : PROXY_REQUEST_TTL_MS;
   const expiresAt = new Date(Math.min(
     nowMs + ttlMs,
     Date.parse(session.expires_at) + PROXY_LEASE_MS)).toISOString();
@@ -5287,7 +5289,7 @@ async function claimNextProxyRequest(db) {
             result_expires_at = ?
       WHERE (method = 'POST' AND status = 'delivered'
              AND lease_until < ? AND chunks_received = 0)
-         OR (attempts >= 3 AND status IN ('queued', 'delivered')
+         OR (attempts >= 3 AND status IN ('queued', 'delivered', 'receiving')
              AND (status = 'queued' OR lease_until < ?))`,
     now, new Date(nowMs + PROXY_RESULT_GRACE_MS).toISOString(), now, now);
   }
@@ -5308,8 +5310,8 @@ async function claimNextProxyRequest(db) {
         WHERE s.status = 'active' AND s.expires_at > ?
           AND r.expires_at > ? AND r.attempts < 3
           AND (r.status = 'queued'
-               OR (r.status = 'delivered' AND r.lease_until < ?
-                   AND r.method = 'GET' AND r.chunks_received = 0))
+               OR (r.status IN ('delivered', 'receiving')
+                   AND r.lease_until < ? AND r.method = 'GET'))
         ORDER BY
           CASE
             WHEN lower(r.path) LIKE '%/favicon.ico' OR lower(r.path) = 'favicon.ico' THEN 9
@@ -5363,18 +5365,29 @@ async function claimNextProxyRequest(db) {
       }
       // POST leva lease maior: fetch de login (15s) + entrega do
       // resultado nao podem vencer no meio e virar falha falsa.
+      // GET grande: fetch cortado (8s) + arquivo (15s) + pedacos
+      // passa dos 30s antigos e outro trabalhador reivindicava o
+      // mesmo job no meio (fetch duplicado no roteador fraco).
       const leaseUntil = new Date(nowMs
-        + (candidate.method === "POST" ? 60 * 1000 : PROXY_LEASE_MS)).toISOString();
+        + (candidate.method === "POST" ? 60 * 1000 : 40 * 1000)).toISOString();
       const claimed = await run(db,
         `UPDATE router_proxy_requests
             SET status = 'delivered', delivered_at = ?, lease_until = ?,
-                attempts = attempts + 1
+                attempts = attempts + 1,
+                chunks_received = 0, received_bytes = 0
           WHERE id = ? AND attempts < 3
             AND (status = 'queued'
-                 OR (status = 'delivered' AND lease_until < ?
-                     AND method = 'GET' AND chunks_received = 0))`,
+                 OR (status IN ('delivered', 'receiving')
+                     AND lease_until < ? AND method = 'GET'))`,
         now, leaseUntil, candidate.id, now);
       if (!claimed.meta || claimed.meta.changes === 0) continue;
+      if ((candidate.chunks_received || 0) > 0) {
+        // receiving vencido reentregue: pedaco velho nao mistura
+        // com a nova tentativa (servidor esperaria o indice 1).
+        await run(db,
+          "DELETE FROM router_proxy_response_chunks WHERE request_id = ?",
+          candidate.id);
+      }
       claimedAny = true;
       return {
         row: { ...candidate, status: "delivered",
@@ -5762,8 +5775,9 @@ async function proxyPrefetchAssets(db, session, row, bodyBytes, requestHeaders) 
       ? row.path : row.path.slice(0, row.path.lastIndexOf("/") + 1);
     const refs = [];
     const seen = new Set();
-    for (const m of html.matchAll(/(?:src|href)\s*=\s*["']([^"']+)["']/gi)) {
-      let u = m[1].trim();
+    for (const m of html.matchAll(
+        /(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))/gi)) {
+      let u = (m[1] || m[2] || m[3] || "").trim();
       if (!u || u.startsWith("#") || /^(?:data|javascript|mailto):/i.test(u)) continue;
       u = u.replace(/^https?:\/\/husky-proxy\.invalid\/(?:80|8080|443)\/(?:http|https)/i, "");
       if (/^https?:\/\//i.test(u)) {
@@ -5774,7 +5788,22 @@ async function proxyPrefetchAssets(db, session, row, bodyBytes, requestHeaders) 
           u = parsed.pathname + parsed.search;
         } catch { continue; }
       }
+      if (u.startsWith("//")) {
+        try {
+          const parsed = new URL("http:" + u);
+          if (parsed.hostname !== session.target_ip
+              && parsed.hostname !== "husky-proxy.invalid") continue;
+          u = parsed.pathname + parsed.search;
+        } catch { continue; }
+      }
       if (!u.startsWith("/")) u = baseDir + u;
+      // Normaliza ../ e ./ igual ao WebView: sem isto o prefetch
+      // enfileira /pasta/../css/x.css, o dedupe do app (que pede
+      // /css/x.css) nao casa e a RB busca o asset duas vezes.
+      try {
+        const parsed = new URL(u, "http://husky-proxy.invalid");
+        u = parsed.pathname + parsed.search;
+      } catch { continue; }
       const qAt = u.indexOf("?");
       const path = qAt >= 0 ? u.slice(0, qAt) : u;
       const query = qAt >= 0 ? u.slice(qAt + 1) : "";
@@ -5806,7 +5835,7 @@ async function proxyPrefetchAssets(db, session, row, bodyBytes, requestHeaders) 
     for (const ref of refs) {
       if (have.has(`${ref.path}?${ref.query}`)) continue;
       const ttlMs = /\.(?:png|jpe?g|gif|webp|svg|woff2?|ttf)$/i.test(ref.path)
-        ? 25000 : 45000;
+        ? 45000 : 90000;
       writes.push(stmt(db,
         `INSERT INTO router_proxy_requests
            (id, session_id, seq, method, scheme, port, path, query,
@@ -5819,14 +5848,20 @@ async function proxyPrefetchAssets(db, session, row, bodyBytes, requestHeaders) 
                   WHERE session_id = ?
                     AND status IN ('queued','delivered','receiving')) < ?
             AND (SELECT COUNT(*) FROM router_proxy_requests
-                  WHERE session_id = ?) < ?`,
+                  WHERE session_id = ?) < ?
+            AND NOT EXISTS (SELECT 1 FROM router_proxy_requests
+                  WHERE session_id = ? AND method = 'GET' AND path = ?
+                    AND COALESCE(query,'') = COALESCE(?,'')
+                    AND status IN ('queued','delivered','receiving','done')
+                    AND (status != 'done' OR response_status = 200))`,
         crypto.randomUUID(), session.id, session.id,
         session.scheme, session.port, ref.path, ref.query, headersJson,
         new Date(nowMs).toISOString(),
         new Date(Math.min(nowMs + ttlMs,
           Date.parse(session.expires_at) + PROXY_LEASE_MS)).toISOString(),
         session.id, PROXY_MAX_IN_FLIGHT,
-        session.id, PROXY_MAX_REQUESTS_PER_SESSION));
+        session.id, PROXY_MAX_REQUESTS_PER_SESSION,
+        session.id, ref.path, ref.query));
     }
     if (writes.length) await runBatch(db, writes);
   } catch { /* prefetch e otimizacao; pagina ja entregue */ }
@@ -5844,6 +5879,17 @@ async function proxyPrefetchAssets(db, session, row, bodyBytes, requestHeaders) 
  * vira falha http_error com o texto do erro raspado. Retry de
  * pedaço já recebido é idempotente.
  */
+// sync-leve-27: piggyback tambem quando o final falha (truncated
+// JS/CSS, montagem, ja terminado): antes so sucesso/fetch-error
+// devolviam o proximo job e o trabalhador pagava um next-rsc extra
+// justamente nos assets grandes que falhavam.
+async function proxyResultResponse(request, db, fallback) {
+  if (request.headers.get("x-husky-want-next") === "1") {
+    return claimNextProxyJobResponse(db);
+  }
+  return fallback;
+}
+
 async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   const auth = await requireScope(request, db, "mikrotik");
   memoryRateLimit(`router-proxy-rb-result-raw:${auth.tokenId}`, 1800, 60);
@@ -5887,11 +5933,11 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
     throw new HttpError(404, "sessão não encontrada", "sessao_nao_encontrada");
   }
   if (["done", "failed", "expired", "cancelled"].includes(row.status)) {
-    return json({
+    return proxyResultResponse(request, db, json({
       ok: true, already: true, id: row.id, status: row.status,
       receivedBytes: row.received_bytes || 0,
       chunksReceived: row.chunks_received || 0,
-    });
+    }));
   }
   if (row.status === "queued") {
     throw new HttpError(409, "request ainda não foi entregue", "nao_entregue");
@@ -5939,21 +5985,18 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
     const message = scrubProxyText(rawMessage, session)
       || "o roteador não respondeu (fetch da RB falhou)";
     await failProxyRequest(db, row, "http_error", message);
-    if (request.headers.get("x-husky-want-next") === "1") {
-      return claimNextProxyJobResponse(db);
-    }
-    return json({
+    return proxyResultResponse(request, db, json({
       ok: true, id: row.id, status: "failed",
       error: { code: "http_error", message },
       receivedBytes: 0, chunksReceived: 0,
-    });
+    }));
   }
 
   const now = nowIso();
   if (!isFinal) {
     // Pedaço intermediário: guarda cru e estica o lease p/ a RB
     // continuar buscando o resto (Range) sem perder o request.
-    const leaseUntil = new Date(Date.now() + 60 * 1000).toISOString();
+    const leaseUntil = new Date(Date.now() + 25 * 1000).toISOString();
     const expiresAt = new Date(Math.min(
       Date.now() + PROXY_REQUEST_TTL_MS,
       Date.parse(session.expires_at) + PROXY_LEASE_MS)).toISOString();
@@ -6015,11 +6058,11 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
       : proxyChunkAssemblyError(decoded, bytes);
     if (assemblyError) {
       await failProxyRequest(db, row, "http_error", assemblyError);
-      return json({
+      return proxyResultResponse(request, db, json({
         ok: true, id: row.id, status: "failed",
         error: { code: "http_error", message: assemblyError },
         receivedBytes: 0, chunksReceived: 0,
-      });
+      }));
     }
     const parts = decoded.map((chunk) => chunk.bytes);
     parts.push(bytes);
@@ -6034,24 +6077,24 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   if (assembled.length > PROXY_MAX_RAW_CHUNKS * PROXY_MAX_RAW_RESPONSE_BYTES) {
     await failProxyRequest(db, row, "response_too_large",
       "a pagina do aparelho e grande demais para abrir pelo app.");
-    return json({
+    return proxyResultResponse(request, db, json({
       ok: true, id: row.id, status: "failed",
       error: { code: "response_too_large",
         message: "pagina grande demais" },
       receivedBytes: 0, chunksReceived: 0,
-    });
+    }));
   }
   const decompressed = await proxyMaybeDecompress(assembled);
   if (decompressed === null) {
     await failProxyRequest(db, row, "http_error",
       "o aparelho mandou a pagina comprimida e nao consegui abrir. "
       + "Tenta outra porta (80, 8080 ou 443).");
-    return json({
+    return proxyResultResponse(request, db, json({
       ok: true, id: row.id, status: "failed",
       error: { code: "http_error",
         message: "pagina comprimida ilegivel" },
       receivedBytes: 0, chunksReceived: 0,
-    });
+    }));
   }
   const bodyBytes = decompressed;
   const truncated = resultKind === "truncated";
@@ -6066,11 +6109,11 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
     row, bodyBytes, truncated, !!redirectLocation);
   if (rawBodyError) {
     await failProxyRequest(db, row, "http_error", rawBodyError);
-    return json({
+    return proxyResultResponse(request, db, json({
       ok: true, id: row.id, status: "failed",
       error: { code: "http_error", message: rawBodyError },
       receivedBytes: 0, chunksReceived: 0,
-    });
+    }));
   }
   const httpCode = httpCodeEarly;
   const responseStatus = redirectLocation ? httpCode
@@ -6185,17 +6228,13 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
       && /text\/html/i.test(contentType)) {
     await proxyPrefetchAssets(db, session, row, bodyBytes, requestHeaders);
   }
-  // sync-leve-26 piggyback: RB pede o proximo job ja na resposta
-  // deste resultado (metade dos HTTPS/TLS por asset na RB).
-  if (request.headers.get("x-husky-want-next") === "1") {
-    return claimNextProxyJobResponse(db);
-  }
-  return json({
+  // sync-leve-26/27 piggyback: proximo job ja na resposta.
+  return proxyResultResponse(request, db, json({
     ok: true, id: row.id, status: "done", responseStatus,
     contentType, truncated,
     receivedBytes: bodyBytes.length,
     chunksReceived: storedChunks.length,
-  });
+  }));
 }
 
 // ---------------------------------------------------------- base64url
