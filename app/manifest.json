@@ -1,7 +1,7 @@
 {
-  "versionCode": 63,
-  "versionName": "5.0.13",
-  "apkUrl": "https://muse.ai/files/1529436480252663/1183054294458459/u9nwfzu94et3a5tbl96gh3dm/HuskyApp-5.0.13.apk",
-  "sha256": "188c0db6e4e6eeac8b1c77bf10ac255661b44188bd8cfd4c82fcf1b7fe097172",
-  "notes": "Ficha nao vira painel, roteador mais leve com cache de arquivos, atualizacao com progresso e seguranca reforcada."
+  "versionCode": 64,
+  "versionName": "5.0.14",
+  "apkUrl": "https://muse.ai/files/1529436480252663/1892808904959377/smzwwufjrj1xe9vqi4iu32ud/HuskyApp-5.0.14.apk",
+  "sha256": "637e785853220d4e080832ebb9089f8b7ddfe8f0a15dab35cfc9e8098e885b07",
+  "notes": "Roteador mais rapido: espera inteligente do servidor e mais arquivos em paralelo. Visual A+B mantido."
 }
