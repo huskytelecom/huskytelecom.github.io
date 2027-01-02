@@ -1,7 +1,7 @@
 {
-  "versionCode": 62,
-  "versionName": "5.0.12",
-  "apkUrl": "https://muse.ai/files/1529436480252663/1188454280403319/5lwrg7ti6qhtmjgdk7300ejc/HuskyApp-5.0.12.apk",
-  "sha256": "06e792190a2cb20faf4fae83746e8f46daf0d412a61941a0b79f2aaadc83005c",
-  "notes": "Login do roteador: redirect 302 tratado, cookie guardado, erro com detalhe real da RB."
+  "versionCode": 63,
+  "versionName": "5.0.13",
+  "apkUrl": "https://muse.ai/files/1529436480252663/1183054294458459/u9nwfzu94et3a5tbl96gh3dm/HuskyApp-5.0.13.apk",
+  "sha256": "188c0db6e4e6eeac8b1c77bf10ac255661b44188bd8cfd4c82fcf1b7fe097172",
+  "notes": "Ficha nao vira painel, roteador mais leve com cache de arquivos, atualizacao com progresso e seguranca reforcada."
 }
