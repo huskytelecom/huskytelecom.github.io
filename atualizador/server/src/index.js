@@ -49,14 +49,16 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-24-rapido";
+const SERVER_VERSION = "sync-leve-26-remoto-rapido";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
 const LEGACY_FATHER_USERNAME = "antonioadmisp";
 
 export { parseUsername, sendPush, rewriteProxyBodyBytes, proxyRawBodyError,
-  chooseProxySessionPort, proxyChunkAssemblyError };
+  chooseProxySessionPort, proxyChunkAssemblyError, validUpdateFields,
+  proxyMaybeDecompress, proxyRawLocation, proxyRawSetCookies,
+  sanitizePushNotification };
 
 // ---------------------------------------------------------------- utilidades
 
@@ -306,8 +308,29 @@ async function createAlert(db, kind, title, detail, username) {
   return id;
 }
 
+// Push sai do servidor (FCM + tela bloqueada): nada de nome de
+// cliente, IP, valor ou username. O detalhe completo fica no alerta
+// do D1, que o app le autenticado.
+function sanitizePushNotification(title, body, data) {
+  const kind = String(data?.kind || "aviso");
+  const generic = {
+    payment: ["Pagamento registrado", "Abre o app Husky para ver."],
+    client_up: ["Cliente voltou", "Abre o app Husky para ver quem."],
+    client_down: ["Cliente caiu", "Abre o app Husky para ver quem."],
+    mass_drop: ["Queda em massa", "Varios clientes cairam. Abre o app Husky."],
+    command_done: ["Comando concluido", "Abre o app Husky para ver."],
+    command_failed: ["Comando falhou", "Abre o app Husky para ver."],
+  }[kind] || ["Aviso Husky", "Abre o app Husky para ver."];
+  const safeData = { kind };
+  if (data?.urgent === "true") safeData.urgent = "true";
+  if (kind === "mass_drop" && Number.isFinite(Number(data?.count))) {
+    safeData.count = String(Number(data.count));
+  }
+  return { title: generic[0], body: generic[1], data: safeData };
+}
 function pushLater(ctx, env, db, title, body, data) {
-  const p = sendPush(env, db, title, body, data).catch(() => {});
+  const safe = sanitizePushNotification(title, body, data);
+  const p = sendPush(env, db, safe.title, safe.body, safe.data).catch(() => {});
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
   // Sem ctx (testes), a promessa roda solta; sendPush nunca lança.
 }
@@ -569,7 +592,10 @@ async function requireAdmin(request, env) {
   const token = bearerToken(request);
   if (!token) throw new HttpError(401, "não autorizado");
   const [given, expected] = await Promise.all([sha256Hex(token), sha256Hex(env.ADMIN_TOKEN)]);
-  if (!timingSafeEqual(given, expected)) throw new HttpError(401, "não autorizado");
+  if (!timingSafeEqual(given, expected)) {
+    memoryRateLimit(`auth-fail:admin:${clientIp(request)}`, 60, 60);
+    throw new HttpError(401, "não autorizado");
+  }
 }
 
 async function requireScope(request, db, scope) {
@@ -579,7 +605,7 @@ async function requireScope(request, db, scope) {
   const row = await one(
     db,
     `SELECT t.id AS token_id, t.scope, t.device_id, t.revoked_at,
-            t.last_used_at AS token_last_used_at,
+            t.last_used_at AS token_last_used_at, t.expires_at AS token_expires_at,
             d.last_seen_at AS device_last_seen_at,
             d.name AS device_name, d.role AS device_role,
             d.username AS device_username, d.user_id AS device_user_id,
@@ -591,7 +617,16 @@ async function requireScope(request, db, scope) {
       WHERE t.token_hash = ?`,
     hash,
   );
-  if (!row || row.revoked_at) throw new HttpError(401, "não autorizado");
+  if (!row || row.revoked_at) {
+    memoryRateLimit(`auth-fail:${scope}:${clientIp(request)}`, 120, 60);
+    throw new HttpError(401, "não autorizado");
+  }
+  // Expiracao so p/ token novo de aparelho (migracao 0025 grava
+  // expires_at na emissao). Token antigo sem expires_at e o da RB
+  // nao vencem sozinhos: nao derruba pai/RB sem login novo.
+  if (row.token_expires_at && row.token_expires_at <= nowIso()) {
+    throw new HttpError(401, "sessão vencida, entre de novo", "token_expirado");
+  }
   // Aparelho ligado a um usuário segue o estado atual da conta: usuário
   // desativado/removido derruba a sessão e troca de papel vale na hora,
   // sem depender do papel gravado no aparelho no dia do login.
@@ -622,10 +657,14 @@ async function requireScope(request, db, scope) {
 
 async function issueToken(db, scope, deviceId) {
   const token = randomToken();
+  const nowMs = Date.now();
+  const expiresAt = scope === "device"
+    ? new Date(nowMs + 90 * 24 * 60 * 60 * 1000).toISOString() : null;
   await run(
     db,
-    "INSERT INTO api_tokens (id, token_hash, scope, device_id, created_at) VALUES (?, ?, ?, ?, ?)",
-    crypto.randomUUID(), await sha256Hex(token), scope, deviceId || null, nowIso(),
+    "INSERT INTO api_tokens (id, token_hash, scope, device_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+    crypto.randomUUID(), await sha256Hex(token), scope, deviceId || null,
+    new Date(nowMs).toISOString(), expiresAt,
   );
   return token;
 }
@@ -909,7 +948,7 @@ async function serializeClients(db, onlyId = null) {
         checkedAt: c.optical_checked_at,
         // OLT é lida a cada ~10 min; acima de 30 min a leitura é velha
         // (ONU sem casar ou OLT parada) e não deve parecer atual.
-        stale: Date.now() - Date.parse(c.optical_checked_at) > 3 * 60 * 60 * 1000,
+        stale: Date.now() - Date.parse(c.optical_checked_at) > 30 * 60 * 1000,
       } : null,
       status,
       statusInfo: c.status_info,
@@ -1097,6 +1136,17 @@ async function closeTrafficSample(db) {
   if (!Number.isFinite(elapsedSec) || elapsedSec < 840) {
     return { sampled: false, baseline: false };
   }
+  if (elapsedSec > 7200) {
+    // RB/servidor parados por horas: o pendente nao tem intervalo
+    // confiavel. Vira nova baseline (o consumo do dia ja esta em
+    // daily_usage); sem ponto falso diluido no grafico.
+    const reset = await run(db,
+      `UPDATE traffic_state SET last_sample_at = ?,
+         pending_download_bytes = 0, pending_upload_bytes = 0,
+         updated_at = ? WHERE id = 1 AND last_sample_at = ?`,
+      nowText, nowText, state.last_sample_at);
+    return { sampled: false, baseline: reset.meta?.changes === 1 };
+  }
   // Fecha a amostra num lote só, reivindicando pelo last_sample_at
   // lido: duas chamadas simultâneas não geram duas amostras com o
   // mesmo pendente, e delta que chegar durante o lote (batch do D1 é
@@ -1141,23 +1191,11 @@ async function closeTrafficSample(db) {
   try {
     results = await runBatch(db, writes);
   } catch (err) {
+    // Corrida: outra chamada fechou a mesma amostra (sampled_at
+    // unico). Nao e erro p/ o heartbeat e nao pode derrubar com
+    // ReferenceError de variavel de outro caminho.
     if (!String(err?.message || "").includes("UNIQUE constraint")) throw err;
-    const stored = await one(db,
-      `SELECT data_base64 FROM router_proxy_response_chunks
-        WHERE request_id = ? AND chunk_index = ?`, row.id, chunkIndex);
-    if (!stored || stored.data_base64 !== encodeBase64(chunkBytes)) {
-      throw new HttpError(409, "chunk repetido com corpo diferente",
-        "chunk_conflitante");
-    }
-    const current = await one(db,
-      "SELECT * FROM router_proxy_requests WHERE id = ?", row.id);
-    return json({
-      ok: true, already: true, id: row.id,
-      status: current?.status || row.status,
-      receivedBytes: current?.received_bytes || 0,
-      chunksReceived: current?.chunks_received || 0,
-      expectedChunkIndex: current?.chunks_received || 0,
-    });
+    return { sampled: false, baseline: false, raced: true };
   }
   const sampled = results[0]?.meta?.changes === 1;
   return { sampled, baseline: false, intervalSec: elapsedSec };
@@ -1251,16 +1289,29 @@ function validUpdateFields(fields) {
   const apkUrl = String(fields.apkUrl || "").trim();
   const sha256 = String(fields.sha256 || "").trim().toLowerCase();
   const notes = String(fields.notes || "").trim().slice(0, 500);
+  const sizeRaw = fields.sizeBytes ?? fields.apkSizeBytes;
+  const sizeBytes = sizeRaw === undefined || sizeRaw === null || sizeRaw === ""
+    ? null : Number(sizeRaw);
   let url;
   try { url = new URL(apkUrl); } catch { return null; }
   if (!Number.isSafeInteger(versionCode) || versionCode <= 0
       || versionCode > 2_100_000_000) return null;
-  if (!versionName || versionName.length > 40) return null;
+  if (!versionName || versionName.length > 40
+      || /[\u0000-\u001f\u007f<>]/.test(versionName)) return null;
   if (apkUrl.length > 1000 || url.protocol !== "https:"
-      || url.username || url.password
+      || url.username || url.password || url.port
       || !TRUSTED_UPDATE_HOSTS.has(url.hostname)) return null;
+  // So APK direto, sem traversal (cru ou %2e%2e/%2f) nem query/fragmento
+  // que troque o arquivo depois da aprovacao.
+  const path = url.pathname;
+  if (!/\.apk$/i.test(path) || url.search || url.hash
+      || /%(?:2e|2f|5c)/i.test(path) || /%(?:2e|2f|5c)/i.test(apkUrl)
+      || path.split("/").some((seg) => seg === "." || seg === "..")) return null;
   if (!/^[a-f0-9]{64}$/.test(sha256)) return null;
-  return { versionCode, versionName, apkUrl, sha256, notes: notes || null };
+  if (sizeBytes !== null && (!Number.isSafeInteger(sizeBytes)
+      || sizeBytes < 1024 * 1024 || sizeBytes > 300 * 1024 * 1024)) return null;
+  return { versionCode, versionName, apkUrl, sha256,
+    ...(sizeBytes !== null ? { sizeBytes } : {}), notes: notes || null };
 }
 
 async function appUpdate(env, db) {
@@ -1280,6 +1331,7 @@ async function appUpdate(env, db) {
       versionName: saved.app_update_version_name,
       apkUrl: saved.app_update_apk_url,
       sha256: saved.app_update_sha256,
+      sizeBytes: saved.app_update_size_bytes,
       notes: saved.app_update_notes,
     });
     if (update) return { ...update, approved: true };
@@ -1291,6 +1343,7 @@ async function appUpdate(env, db) {
     versionName: env.APP_UPDATE_VERSION_NAME,
     apkUrl: env.APP_UPDATE_APK_URL,
     sha256: env.APP_UPDATE_SHA256,
+    sizeBytes: env.APP_UPDATE_SIZE_BYTES,
     notes: env.APP_UPDATE_NOTES,
   });
   return update ? { ...update, approved: true } : null;
@@ -1318,6 +1371,7 @@ async function saveAppUpdate(db, body, actor) {
     ["app_update_version_name", update.versionName],
     ["app_update_apk_url", update.apkUrl],
     ["app_update_sha256", update.sha256],
+    ["app_update_size_bytes", update.sizeBytes ? String(update.sizeBytes) : ""],
     ["app_update_notes", update.notes || ""],
     ["app_update_approved", "true"],
   ];
@@ -2749,9 +2803,12 @@ async function handleHeartbeat(request, env, db) {
               OR last_active_at < ? OR last_inactive_at IS NOT NULL)`,
       now, now, now, ...slice, staleBefore,
     ));
-    if (writes.length) await runBatch(db, writes);
+    if (writes.length) {
+      const results = await runBatch(db, writes);
+      presenceUpdated = results.reduce(
+        (sum, r) => sum + (r?.meta?.changes || 0), 0);
+    }
     await clearMassDropCandidates(db, names);
-    presenceUpdated = names.length;
   }
   // Contadores das sessões ativas para o gráfico ao vivo. O heartbeat
   // novo manda activeTraffic a cada 1 min; heartbeat antigo, sem esse
@@ -3078,8 +3135,17 @@ async function handleSnapshot(request, env, db, ctx) {
     // Active Connections manda no ONLINE. O heartbeat enviado logo
     // depois do snapshot re-online quem segue ativo se a sessão
     // nasceu durante a leitura dos pedaços.
+    // Snapshot vem em pedacos: ausencia neste pedaco nao prova queda
+    // de quem tinha sessao ativa ha <12 min (pode estar em outro
+    // pedaco). So marca offline quando a presenca ja esfriou; o TTL
+    // de 17 min continua sendo o limite na tela.
+    const activeAgeMs = client.last_active_at
+      ? Date.now() - Date.parse(client.last_active_at) : NaN;
+    const recentlyActive = Number.isFinite(activeAgeMs)
+      && activeAgeMs < 12 * 60 * 1000 && !client.last_inactive_at;
     const status = session ? "online"
-      : secret.disabled ? "cut" : "offline";
+      : secret.disabled ? "cut"
+      : recentlyActive ? "online" : "offline";
     // Guarda o último IP no banco (só é exposto se online): heartbeat
     // de presença não traz IP e não pode apagar o IP da sessão ativa.
     const currentIp = session ? session.ip ?? client.current_ip ?? null
@@ -3093,7 +3159,8 @@ async function handleSnapshot(request, env, db, ctx) {
       || client.status_info !== statusInfo
       || (mac && client.pppoe_mac !== mac);
     const lastActiveAt = session ? now : client.last_active_at ?? null;
-    const lastInactiveAt = status === "online" ? null : now;
+    const lastInactiveAt = status === "online" ? null
+      : (client.last_inactive_at && !session ? client.last_inactive_at : now);
     // Snapshot a cada 2 min não regrava quem não mudou: presença
     // online renova no máximo a cada 12 min (TTL é 17) e offline já
     // marcado não ganha carimbo novo toda vez. Isso corta a maior
@@ -3213,8 +3280,10 @@ async function handleOptical(request, env, db) {
       && c.optical_match_method === m.method
       && Math.abs(Number(c.optical_rx_dbm ?? 999) - Number(m.rxDbm ?? 999)) < 1
       && Math.abs(Number(c.optical_tx_dbm ?? 999) - Number(m.txDbm ?? 999)) < 1;
+    // Carimbo renova a cada 20 min mesmo com sinal igual: senao o
+    // stale de 30 min marcava leitura viva como velha.
     if (sameSignal && Number.isFinite(checkedMs)
-        && Date.now() - checkedMs < 2 * 60 * 60 * 1000) continue;
+        && Date.now() - checkedMs < 20 * 60 * 1000) continue;
     writes.push(stmt(db,
       `UPDATE clients SET optical_pon=?, optical_onu=?, optical_mac=?,
          optical_rx_dbm=?, optical_tx_dbm=?, optical_quality=?,
@@ -3233,7 +3302,7 @@ async function handleOptical(request, env, db) {
       || prevOptical.matched_count !== result.matches.length
       || prevOptical.unmatched_count !== result.unmatchedReadings.length
       || !Number.isFinite(opticalCheckedMs)
-      || Date.now() - opticalCheckedMs >= 60 * 60 * 1000) {
+      || Date.now() - opticalCheckedMs >= 20 * 60 * 1000) {
     writes.push(stmt(db,
       `INSERT INTO optical_state (id,status,host,readings_count,matched_count,unmatched_count,checked_at,message)
        VALUES (1,?,?,?,?,?,?,NULL)
@@ -3250,7 +3319,7 @@ async function handleOptical(request, env, db) {
 }
 
 const COMMAND_WAIT_MAX_SEC = 40;
-const COMMAND_WAIT_STEP_MS = 750;
+const COMMAND_WAIT_STEP_MS = 2000;
 
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -3261,8 +3330,9 @@ async function hasWakeCommand(db) {
   const row = await one(
     db,
     `SELECT id FROM commands
-      WHERE status = 'pending'
-         OR (status = 'delivered' AND lease_until < ?)
+      WHERE type IN ('create_client', 'cut', 'reactivate', 'check_client', 'proxy_start')
+        AND (status = 'pending'
+         OR (status = 'delivered' AND lease_until < ?))
       ORDER BY created_at ASC, rowid ASC LIMIT 1`,
     now,
   );
@@ -3426,11 +3496,14 @@ async function handleCommandResult(request, env, db, ctx, commandId) {
     // Teste do aparelho nunca muda Online/Offline PPPoE.
     if (ok) {
       const pingOk = body.pingOk === true;
-      const remoteOk = body.remoteOk === true;
       const checkedIp = optString(body.checkedIp, "checkedIp", 64);
-      const remotePort = remoteOk
+      // Cache so vale p/ o IP atual: teste que terminou depois da
+      // troca de IP nao prova porta neste endereco.
+      const ipMatches = !!checkedIp && checkedIp === client.current_ip;
+      const remotePort = body.remoteOk === true && ipMatches
         && [80, 8080, 443].includes(body.remotePort)
         ? body.remotePort : null;
+      const remoteOk = remotePort !== null;
       await run(
         db,
         `UPDATE clients SET device_ping_status = ?, device_remote_status = ?,
@@ -3440,7 +3513,7 @@ async function handleCommandResult(request, env, db, ctx, commandId) {
         pingOk ? "ok" : "no_response",
         remoteOk ? "ok" : "no_response",
         remotePort,
-        now, checkedIp ?? client.current_ip ?? null, now, client.id,
+        now, ipMatches ? checkedIp : client.current_ip ?? null, now, client.id,
       );
     }
     await audit(db, "mikrotik", "device_check_result", {
@@ -3611,9 +3684,21 @@ function validateProxyTarget(body, defaults = {}) {
  * 8080/443 vira 80 em vez de pular a toa.
  */
 function chooseProxySessionPort(requestedPort, client, nowMs = Date.now(), manual = false) {
-  // App troca sozinho sem esperar: troca rapida vira 80.
-  // Socram tocando na porta depois de esperar = manual, respeita.
-  if (manual && [80, 8080, 443].includes(requestedPort)) {
+  if (![80, 8080, 443].includes(requestedPort) || requestedPort === 80) {
+    return { port: 80, scheme: "http" };
+  }
+  // Toque manual (flag) respeita. Sem flag, so a prova fresca do
+  // check_client na MESMA porta e no MESMO IP libera 8080/443;
+  // troca automatica sem prova continua virando 80.
+  const checkedMs = client?.device_checked_at
+    ? Date.parse(client.device_checked_at) : NaN;
+  const proven = client?.device_remote_status === "ok"
+    && client?.device_remote_port === requestedPort
+    && client?.device_check_ip
+    && client.device_check_ip === client.current_ip
+    && Number.isFinite(checkedMs)
+    && nowMs - checkedMs <= DEVICE_CHECK_TTL_MS;
+  if (manual || proven) {
     return { port: requestedPort, scheme: proxySchemeForPort(requestedPort) };
   }
   return { port: 80, scheme: "http" };
@@ -4636,11 +4721,14 @@ async function failProxyRequest(db, row, code, message) {
   ]);
 }
 
+let rbOnlineCache = { at: 0, value: false };
 async function proxyRbOnline(db) {
+  if (Date.now() - rbOnlineCache.at < 15 * 1000) return rbOnlineCache.value;
   const state = await one(db,
     "SELECT last_seen_at FROM mikrotik_state WHERE id = 1");
-  return !!(state?.last_seen_at
-    && Date.now() - Date.parse(state.last_seen_at) < 3 * 60 * 1000);
+  rbOnlineCache = { at: Date.now(), value: !!(state?.last_seen_at
+    && Date.now() - Date.parse(state.last_seen_at) < 3 * 60 * 1000) };
+  return rbOnlineCache.value;
 }
 
 function proxySessionView(session, rbOnline) {
@@ -4679,7 +4767,9 @@ function proxyRequestView(row) {
     error: row.error_code
       ? { code: row.error_code, message: row.error_message || row.error_code }
       : null,
-    ...(inFlight ? { pollAfterMs: 25 } : {}),
+    // sync-leve-26: poll curto p/ abrir <8s; app novo usa long-poll
+    // (waitMs) e nem chega a repetir consulta a cada 50ms.
+    ...(inFlight ? { pollAfterMs: 50 } : {}),
   };
 }
 
@@ -4805,9 +4895,12 @@ async function handleCreateProxySession(request, env, db) {
 }
 
 async function loadOwnedProxySession(request, db, sessionId) {
-  const auth = await requireScope(request, db, "device");
-  await cleanupRouterProxy(db);
-  let session = await getProxySession(db, sessionId);
+  const [auth, session0] = await Promise.all([
+    requireScope(request, db, "device"),
+    getProxySession(db, sessionId),
+    cleanupRouterProxy(db),
+  ]);
+  let session = session0;
   if (!session) {
     throw new HttpError(404, "sessão não encontrada", "sessao_nao_encontrada");
   }
@@ -4983,9 +5076,8 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
       request: proxyRequestView(row),
     }, 202);
   }
-  // sync-leve-24: asset estatico repetido na mesma sessao (WebView
-  // pede 2x) reaproveita o request que ja esta na fila/pronto, em
-  // vez de ocupar a RB de novo. So GET css/js/imagem/fonte.
+  // sync-leve-24/26: asset estatico repetido ou pre-buscado na mesma
+  // sessao reaproveita o request da fila/pronto; RB nao repete fetch.
   if (method === "GET"
       && /\.(?:css|m?js|png|jpe?g|gif|webp|svg|woff2?|ttf)$/i.test(path)) {
     const dup = await one(db,
@@ -5008,22 +5100,8 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
   // RB real: só texto até 16 KB, sem multipart/binário (erro p/ o
   // app já na criação, sem enfileirar o que a RB não consegue).
   validateProxyTextRequest(method, headers, bodyBytes);
-  const counts = await one(db,
-    `SELECT
-       SUM(CASE WHEN status IN ('queued', 'delivered', 'receiving')
-                THEN 1 ELSE 0 END) AS in_flight,
-       COUNT(*) AS total
-     FROM router_proxy_requests WHERE session_id = ?`, session.id);
-  if ((counts?.total || 0) >= PROXY_MAX_REQUESTS_PER_SESSION) {
-    throw new HttpError(429,
-      "limite de requests da sessão; abre outra sessão", "limite_sessao",
-      { "retry-after": "60" });
-  }
-  if ((counts?.in_flight || 0) >= PROXY_MAX_IN_FLIGHT) {
-    throw new HttpError(429,
-      "fila cheia; espera os requests atuais terminarem", "fila_cheia",
-      { "retry-after": "2" });
-  }
+  // Limites conferidos no proprio INSERT (WHERE ... < teto): sem
+  // consulta de contagem antes, um roundtrip D1 a menos por request.
   const nowMs = Date.now();
   const id = crypto.randomUUID();
   const createdAt = new Date(nowMs).toISOString();
@@ -5068,12 +5146,16 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
       "UPDATE router_proxy_sessions SET last_used_at = ? WHERE id = ?",
       createdAt, session.id);
   }
-  const row = await one(db,
-    "SELECT * FROM router_proxy_requests WHERE id = ?", id);
   return json({
     ok: true,
     serverVersion: SERVER_VERSION,
-    request: proxyRequestView(row),
+    request: proxyRequestView({
+      id, session_id: session.id, seq: null, status: "queued",
+      method, port, scheme, path, query, response_status: null,
+      received_bytes: 0, chunks_received: 0, created_at: createdAt,
+      completed_at: null, expires_at: expiresAt,
+      error_code: null, error_message: null,
+    }),
   }, 202);
 }
 
@@ -5105,14 +5187,26 @@ async function handleProxyRequestBatch(request, env, db, sessionId, url) {
   });
 }
 
-async function handleGetProxyRequest(request, env, db, sessionId, requestId) {
+async function handleGetProxyRequest(request, env, db, sessionId, requestId, url) {
   const { session } = await loadOwnedProxySession(request, db, sessionId);
   memoryRateLimit(`router-proxy-poll:${session.id}`, 600, 60);
-  let row = await one(db,
-    "SELECT * FROM router_proxy_requests WHERE id = ? AND session_id = ?",
-    requestId, session.id);
-  if (!row) {
-    throw new HttpError(404, "request não encontrado", "request_nao_encontrado");
+  // sync-leve-26 long-poll: app espera aqui (waitMs ate 9s) em vez de
+  // repetir HTTPS+auth a cada 50ms; servidor confere so a linha do
+  // request a cada 120ms e responde na hora que termina.
+  const waitMs = Math.min(9000, Math.max(0,
+    Number.parseInt(url?.searchParams.get("waitMs") || "0", 10) || 0));
+  const deadline = Date.now() + waitMs;
+  let row = null;
+  for (;;) {
+    row = await one(db,
+      "SELECT * FROM router_proxy_requests WHERE id = ? AND session_id = ?",
+      requestId, session.id);
+    if (!row) {
+      throw new HttpError(404, "request não encontrado", "request_nao_encontrado");
+    }
+    if (!["queued", "delivered", "receiving"].includes(row.status)
+        || Date.now() >= deadline) break;
+    await new Promise((res) => setTimeout(res, 120));
   }
   row = await lazyExpireProxyRequest(db, row);
   const view = proxyRequestView(row);
@@ -5140,6 +5234,7 @@ async function handleGetProxyRequest(request, env, db, sessionId, requestId) {
   // do app por 5 min (reabrir nao refaz a viagem RB). Pagina/login
   // nunca cacheia. So sucesso 200 e extensao estatica conhecida.
   const staticAsset = row.response_status === 200
+    && !headers.some((h) => h.name === "x-husky-truncated")
     && /\.(?:css|m?js|png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|eot|avif|bmp)$/i
       .test(row.path || "");
   headers = [...headers.filter((h) => h.name !== "cache-control"),
@@ -5171,9 +5266,31 @@ async function handleGetProxyRequest(request, env, db, sessionId, requestId) {
  * prazo do request). Cliente que caiu ou trocou de IP fecha a
  * sessão e o request não vai para a RB. Devolve null sem fila.
  */
+let lastClaimSweepMs = 0;
 async function claimNextProxyRequest(db) {
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  // sync-leve-26: varredura de vencidos no maximo 1x/5s por isolate
+  // (era 1 escrita D1 por job reivindicado).
+  if (nowMs - lastClaimSweepMs >= 5000) {
+    lastClaimSweepMs = nowMs;
+  // POST entregue cujo lease venceu nao volta p/ fila (pode ja ter
+  // agido no roteador; repetir login/config e pior). Falha visivel
+  // p/ o app tentar de novo, em vez de ficar preso ate o TTL.
+  // GET com tentativas esgotadas idem.
+  await run(db,
+    `UPDATE router_proxy_requests
+        SET status = 'failed', error_code = 'tempo_esgotado',
+            error_message = 'o roteador nao respondeu a tempo; tenta de novo',
+            request_headers_json = NULL, request_body_base64 = NULL,
+            lease_until = NULL, completed_at = ?,
+            result_expires_at = ?
+      WHERE (method = 'POST' AND status = 'delivered'
+             AND lease_until < ? AND chunks_received = 0)
+         OR (attempts >= 3 AND status IN ('queued', 'delivered')
+             AND (status = 'queued' OR lease_until < ?))`,
+    now, new Date(nowMs + PROXY_RESULT_GRACE_MS).toISOString(), now, now);
+  }
   for (let attempt = 0; attempt < 5; attempt++) {
     const candidates = await all(db,
       `SELECT r.*, s.target_ip AS session_target_ip,
@@ -5196,6 +5313,8 @@ async function claimNextProxyRequest(db) {
         ORDER BY
           CASE
             WHEN lower(r.path) LIKE '%/favicon.ico' OR lower(r.path) = 'favicon.ico' THEN 9
+            WHEN r.method = 'POST' AND (lower(r.path) LIKE '%login%'
+              OR lower(r.path) LIKE '%formlogin%') THEN -1
             WHEN r.method = 'POST' THEN 0
             WHEN r.path = '/' OR r.path LIKE '%/'
               OR lower(r.path) LIKE '%.htm' OR lower(r.path) LIKE '%.html'
@@ -5242,7 +5361,10 @@ async function claimNextProxyRequest(db) {
         if (fullSession) await closeProxySession(db, fullSession);
         continue;
       }
-      const leaseUntil = new Date(nowMs + PROXY_LEASE_MS).toISOString();
+      // POST leva lease maior: fetch de login (15s) + entrega do
+      // resultado nao podem vencer no meio e virar falha falsa.
+      const leaseUntil = new Date(nowMs
+        + (candidate.method === "POST" ? 60 * 1000 : PROXY_LEASE_MS)).toISOString();
       const claimed = await run(db,
         `UPDATE router_proxy_requests
             SET status = 'delivered', delivered_at = ?, lease_until = ?,
@@ -5254,10 +5376,10 @@ async function claimNextProxyRequest(db) {
         now, leaseUntil, candidate.id, now);
       if (!claimed.meta || claimed.meta.changes === 0) continue;
       claimedAny = true;
-      const row = await one(db,
-        "SELECT * FROM router_proxy_requests WHERE id = ?", candidate.id);
       return {
-        row, session, username: candidate.client_username, leaseUntil,
+        row: { ...candidate, status: "delivered",
+          attempts: (candidate.attempts || 0) + 1, lease_until: leaseUntil },
+        session, username: candidate.client_username, leaseUntil,
       };
     }
     if (!claimedAny) return null;
@@ -5322,10 +5444,7 @@ function proxyNextRscEmpty(keepAliveSec) {
  * vazio e keepAliveSec diz se o loop continua (sessão ativa) ou
  * para (0). O IP alvo não vai: a RB resolve pelo username.
  */
-async function handleMikrotikProxyNextRsc(request, env, db) {
-  const auth = await requireScope(request, db, "mikrotik");
-  memoryRateLimit(`router-proxy-rb-next:${auth.tokenId}`, 600, 60);
-  await cleanupRouterProxy(db);
+async function claimNextProxyJobResponse(db) {
   for (let i = 0; i < 10; i++) {
     const claimed = await claimNextProxyRequest(db);
     if (!claimed) {
@@ -5389,6 +5508,13 @@ async function handleMikrotikProxyNextRsc(request, env, db) {
   return proxyNextRscEmpty(gate.keepAliveSec);
 }
 
+async function handleMikrotikProxyNextRsc(request, env, db) {
+  const [auth] = await Promise.all([
+    requireScope(request, db, "mikrotik"), cleanupRouterProxy(db)]);
+  memoryRateLimit(`router-proxy-rb-next:${auth.tokenId}`, 600, 60);
+  return claimNextProxyJobResponse(db);
+}
+
 /** GET de pagina (nao asset): vazio aqui e tela branca. */
 function proxyLooksLikePage(row) {
   const path = String(row.path || "/").toLowerCase();
@@ -5443,30 +5569,61 @@ function proxyBodyLooksLikeHtml(bytes) {
  * codificados %2C/%20). Location absoluta com IP do aparelho
  * vira so caminho+query: quem segue e o app, dentro do proxy.
  */
-function proxyRawLocation(request) {
-  const raw = (request.headers.get("x-husky-location") || "")
-    .replace(/%2C/gi, ",").replace(/%20/gi, " ").replace(/%22/gi, '"')
-    .trim().slice(0, 2048);
+function proxyRawHeaderDecode(raw) {
+  // RB sync27 codifica % primeiro (%25), depois virgula/espaco/aspas
+  // e separador de cookies (%1E): decodeURIComponent desfaz exato,
+  // sem comer %2C legitimo do caminho. RB velha (sem %25) tambem
+  // decodifica igual no caso comum.
+  try { return decodeURIComponent(String(raw || "")); }
+  catch { return String(raw || ""); }
+}
+function proxyRawLocation(request, session = null) {
+  const raw = proxyRawHeaderDecode(
+    request.headers.get("x-husky-location") || "").trim().slice(0, 2048);
   if (!raw) return "";
+  if (/[\u0000-\u001f\u007f\\]/.test(raw)) return "";
   try {
     const url = new URL(raw, "http://husky-proxy.invalid");
+    // Host absoluto so o do aparelho da sessao (ou o placeholder do
+    // proxy). Redirect p/ outro host nao vira caminho no roteador.
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const target = String(session?.target_ip || "").toLowerCase();
+    if (host !== "husky-proxy.invalid" && (!target || host !== target)) {
+      return "";
+    }
+    if (url.username || url.password) return "";
     return `${url.pathname}${url.search}`;
   } catch {
-    return raw.startsWith("/") ? raw : "";
+    return raw.startsWith("/") && !raw.startsWith("//") ? raw : "";
   }
 }
-
+function proxyRawLocationBlocked(request, session = null) {
+  const raw = (request.headers.get("x-husky-location") || "").trim();
+  return !!raw && !proxyRawLocation(request, session);
+}
+function proxyRawSetCookies(request) {
+  const raw = proxyRawHeaderDecode(
+    request.headers.get("x-husky-set-cookie") || "").trim().slice(0, 4096);
+  if (!raw) return [];
+  const out = [];
+  const seen = new Set();
+  for (const part of raw.split(/[\u001e;]/)) {
+    const pair = part.trim();
+    const eq = pair.indexOf("=");
+    if (eq <= 0) continue;
+    const name = pair.slice(0, eq).trim();
+    const value = pair.slice(eq + 1).trim();
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) continue;
+    if (/[\u0000-\u001f\u007f;]/.test(value) || value.length > 4096) continue;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, value });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
 function proxyRawSetCookie(request) {
-  const raw = (request.headers.get("x-husky-set-cookie") || "")
-    .replace(/%2C/gi, ",").replace(/%20/gi, " ").replace(/%22/gi, '"')
-    .trim().slice(0, 1024);
-  const eq = raw.indexOf("=");
-  if (eq <= 0) return null;
-  const name = raw.slice(0, eq).trim();
-  const value = raw.slice(eq + 1).split(";")[0].trim();
-  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) return null;
-  if (/[\u0000-\u001f\u007f;]/.test(value)) return null;
-  return { name, value };
+  return proxyRawSetCookies(request)[0] || null;
 }
 
 function proxyRawBodyError(row, bodyBytes, truncated, hasRedirect = false) {
@@ -5486,10 +5643,10 @@ function proxyRawBodyError(row, bodyBytes, truncated, hasRedirect = false) {
     }
     return null;
   }
-  if (truncated && proxyLooksLikePage(row)) {
-    return "a pagina do aparelho veio cortada e nao abre completa. "
-      + "Fecha e abre o roteador de novo.";
-  }
+  // Pagina/POST truncado (teto 20480 do user-with-headers na RB)
+  // NAO vira erro seco: entrega com x-husky-truncated e sem cache,
+  // p/ o app mostrar o que veio e avisar. JS/CSS truncado acima
+  // continua erro (arquivo cortado nao executa e envenena cache).
   if (bodyBytes.length === 0 && proxyLooksLikePage(row) && !hasRedirect) {
     return "o aparelho respondeu vazio nesta porta "
       + "(redirect ou login sem pagina). "
@@ -5527,8 +5684,24 @@ async function proxyMaybeDecompress(bytes) {
   try {
     const stream = new Blob([bytes]).stream()
       .pipeThrough(new DecompressionStream(isGzip ? "gzip" : "deflate"));
-    const out = new Uint8Array(await new Response(stream).arrayBuffer());
-    if (out.length > PROXY_MAX_RESPONSE_BYTES) return null;
+    // Le em streaming com teto: gzip bomb nao estoura a memoria do
+    // Worker antes da conferencia de tamanho.
+    const reader = stream.getReader();
+    const parts = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > PROXY_MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      parts.push(value);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) { out.set(part, offset); offset += part.length; }
     return out;
   } catch {
     return null;
@@ -5552,10 +5725,11 @@ function proxyChunkAssemblyError(previousChunks, finalBytes) {
   for (let i = 1; i < parts.length; i++) {
     for (let j = 0; j < i; j++) {
       const a = parts[j]; const b = parts[i];
-      if (a.length < 4096 || b.length < 4096) continue;
-      const n = Math.min(a.length, b.length);
+      // So duplicacao exata (mesmo tamanho e bytes): prefixo igual
+      // pode ser conteudo legitimo repetido do asset.
+      if (a.length < 4096 || a.length !== b.length) continue;
       let same = true;
-      for (let k = 0; k < n; k++) if (a[k] !== b[k]) { same = false; break; }
+      for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) { same = false; break; }
       if (same) {
         return "o aparelho repetiu um pedaco da pagina (Range ignorado) "
           + "e ela nao abre completa. Fecha e abre o roteador de novo.";
@@ -5563,6 +5737,99 @@ function proxyChunkAssemblyError(previousChunks, finalBytes) {
     }
   }
   return null;
+}
+
+
+/**
+ * sync-leve-26 prefetch: pagina HTML pronta -> enfileira ja os
+ * assets estaticos dela (css/js/imagem/fonte, max 16) na mesma
+ * sessao. A RB comeca a buscar enquanto o app ainda recebe/parseia
+ * a pagina; quando o WebView pede o asset, o dedupe do create
+ * devolve este request (fila/pronto) em vez de fetch novo.
+ * So GET estatico, com Referer da pagina e cookie do jar (o
+ * Set-Cookie da pagina ja foi gravado antes desta chamada).
+ * Falha de prefetch nunca derruba o resultado da pagina.
+ */
+async function proxyPrefetchAssets(db, session, row, bodyBytes, requestHeaders) {
+  try {
+    if (row.method !== "GET" || session.status !== "active") return;
+    if (Date.parse(session.expires_at) <= Date.now()) return;
+    let html = "";
+    for (let i = 0; i < bodyBytes.length; i += 0x8000) {
+      html += String.fromCharCode(...bodyBytes.subarray(i, i + 0x8000));
+    }
+    const baseDir = row.path.endsWith("/")
+      ? row.path : row.path.slice(0, row.path.lastIndexOf("/") + 1);
+    const refs = [];
+    const seen = new Set();
+    for (const m of html.matchAll(/(?:src|href)\s*=\s*["']([^"']+)["']/gi)) {
+      let u = m[1].trim();
+      if (!u || u.startsWith("#") || /^(?:data|javascript|mailto):/i.test(u)) continue;
+      u = u.replace(/^https?:\/\/husky-proxy\.invalid\/(?:80|8080|443)\/(?:http|https)/i, "");
+      if (/^https?:\/\//i.test(u)) {
+        try {
+          const parsed = new URL(u);
+          if (parsed.hostname !== session.target_ip
+              && parsed.hostname !== "husky-proxy.invalid") continue;
+          u = parsed.pathname + parsed.search;
+        } catch { continue; }
+      }
+      if (!u.startsWith("/")) u = baseDir + u;
+      const qAt = u.indexOf("?");
+      const path = qAt >= 0 ? u.slice(0, qAt) : u;
+      const query = qAt >= 0 ? u.slice(qAt + 1) : "";
+      if (!/\.(?:css|m?js|png|jpe?g|gif|webp|svg|woff2?|ttf)$/i.test(path)) continue;
+      if (path.length > 2048 || query.length > 2048) continue;
+      const key = `${path}?${query}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      refs.push({ path, query });
+      if (refs.length >= 16) break;
+    }
+    if (!refs.length) return;
+    const existing = await all(db,
+      `SELECT path, COALESCE(query,'') AS query FROM router_proxy_requests
+        WHERE session_id = ? AND method = 'GET'
+          AND status IN ('queued','delivered','receiving','done')
+          AND (status != 'done' OR response_status = 200)`,
+      session.id);
+    const have = new Set(existing.map((r) => `${r.path}?${r.query}`));
+    const ua = (requestHeaders || []).find((h) => h.name === "user-agent")?.value
+      || "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36";
+    const headersJson = JSON.stringify([
+      { name: "user-agent", value: ua.slice(0, 512) },
+      { name: "accept", value: "*/*" },
+      { name: "x-husky-referer-path", value: row.path },
+    ]);
+    const nowMs = Date.now();
+    const writes = [];
+    for (const ref of refs) {
+      if (have.has(`${ref.path}?${ref.query}`)) continue;
+      const ttlMs = /\.(?:png|jpe?g|gif|webp|svg|woff2?|ttf)$/i.test(ref.path)
+        ? 25000 : 45000;
+      writes.push(stmt(db,
+        `INSERT INTO router_proxy_requests
+           (id, session_id, seq, method, scheme, port, path, query,
+            request_headers_json, status, created_at, expires_at)
+         SELECT ?, ?,
+            (SELECT COALESCE(MAX(seq), 0) + 1 FROM router_proxy_requests
+              WHERE session_id = ?),
+            'GET', ?, ?, ?, ?, ?, 'queued', ?, ?
+          WHERE (SELECT COUNT(*) FROM router_proxy_requests
+                  WHERE session_id = ?
+                    AND status IN ('queued','delivered','receiving')) < ?
+            AND (SELECT COUNT(*) FROM router_proxy_requests
+                  WHERE session_id = ?) < ?`,
+        crypto.randomUUID(), session.id, session.id,
+        session.scheme, session.port, ref.path, ref.query, headersJson,
+        new Date(nowMs).toISOString(),
+        new Date(Math.min(nowMs + ttlMs,
+          Date.parse(session.expires_at) + PROXY_LEASE_MS)).toISOString(),
+        session.id, PROXY_MAX_IN_FLIGHT,
+        session.id, PROXY_MAX_REQUESTS_PER_SESSION));
+    }
+    if (writes.length) await runBatch(db, writes);
+  } catch { /* prefetch e otimizacao; pagina ja entregue */ }
 }
 
 /**
@@ -5644,6 +5911,17 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   }
   const expected = row.chunks_received || 0;
   if (chunkIndex < expected) {
+    // Retry idempotente so se for o MESMO pedaco. Corpo diferente
+    // no mesmo indice e corrida/conflito, nao sucesso silencioso.
+    // (Pedaco final ja remontado nao esta guardado cru; status done
+    // ja retornou acima, entao aqui e pedaco intermediario.)
+    const stored = await one(db,
+      `SELECT data_base64 FROM router_proxy_response_chunks
+        WHERE request_id = ? AND chunk_index = ?`, row.id, chunkIndex);
+    if (!stored || stored.data_base64 !== encodeBase64(bytes)) {
+      throw new HttpError(409, "chunk repetido com corpo diferente",
+        "chunk_conflitante");
+    }
     return json({
       ok: true, already: true, id: row.id, status: row.status,
       receivedBytes: row.received_bytes || 0,
@@ -5661,6 +5939,9 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
     const message = scrubProxyText(rawMessage, session)
       || "o roteador não respondeu (fetch da RB falhou)";
     await failProxyRequest(db, row, "http_error", message);
+    if (request.headers.get("x-husky-want-next") === "1") {
+      return claimNextProxyJobResponse(db);
+    }
     return json({
       ok: true, id: row.id, status: "failed",
       error: { code: "http_error", message },
@@ -5778,7 +6059,9 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   // JS/CSS cortado vira erro visivel, nunca 200 cacheavel no app.
   const httpCodeEarly = proxyRawHttpCode(request);
   const redirectLocation = httpCodeEarly >= 300 && httpCodeEarly < 400
-    ? proxyRawLocation(request) : "";
+    ? proxyRawLocation(request, session) : "";
+  const redirectBlocked = httpCodeEarly >= 300 && httpCodeEarly < 400
+    && proxyRawLocationBlocked(request, session);
   const rawBodyError = proxyRawBodyError(
     row, bodyBytes, truncated, !!redirectLocation);
   if (rawBodyError) {
@@ -5792,7 +6075,7 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   const httpCode = httpCodeEarly;
   const responseStatus = redirectLocation ? httpCode
     : httpCode >= 400 ? httpCode : 200;
-  const setCookie = proxyRawSetCookie(request);
+  const setCookies = proxyRawSetCookies(request);
   const requestHeaders = parseProxyRequestHeaders(row);
   const contentType = inferProxyResponseContentType(
     row, requestHeaders, bodyBytes);
@@ -5806,7 +6089,7 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
   if (redirectLocation) {
     responseHeaders.push({ name: "location", value: redirectLocation });
   }
-  if (setCookie) {
+  for (const setCookie of setCookies) {
     responseHeaders.push({
       name: "set-cookie",
       value: `${setCookie.name}=${setCookie.value}; Path=/`,
@@ -5823,33 +6106,42 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
       storedChunks.push(bodyBytes.subarray(i, i + 48 * 1024));
     }
   }
+  // Corrida de final: delete/insert/cookie so acontecem se este
+  // resultado ainda e o dono (status entregue/recebendo e mesmo
+  // chunks_received). Perdedor nao sobrescreve o corpo do vencedor.
+  const guard = `EXISTS (SELECT 1 FROM router_proxy_requests
+     WHERE id = ? AND status IN ('delivered', 'receiving')
+       AND chunks_received = ?)`;
   const writes = [
     stmt(db,
-      "DELETE FROM router_proxy_response_chunks WHERE request_id = ?",
-      row.id),
+      `DELETE FROM router_proxy_response_chunks
+        WHERE request_id = ? AND ${guard}`,
+      row.id, row.id, expected),
   ];
   storedChunks.forEach((chunk, index) => {
     writes.push(stmt(db,
       `INSERT INTO router_proxy_response_chunks
          (request_id, chunk_index, data_base64, byte_length, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      row.id, index, encodeBase64(chunk), chunk.length, now));
+       SELECT ?, ?, ?, ?, ? WHERE ${guard}`,
+      row.id, index, encodeBase64(chunk), chunk.length, now,
+      row.id, expected));
   });
-  if (setCookie) {
+  for (const setCookie of setCookies) {
     writes.push(stmt(db,
       `INSERT INTO router_proxy_cookies
          (session_id, name, value, path, secure, http_only,
           expires_at, created_at, updated_at)
-       VALUES (?, ?, ?, '/', 0, 0, NULL, ?, ?)
+       SELECT ?, ?, ?, '/', 0, 0, NULL, ?, ? WHERE ${guard}
        ON CONFLICT(session_id, name, path) DO UPDATE SET
          value = excluded.value, updated_at = excluded.updated_at`,
-      row.session_id, setCookie.name, setCookie.value, now, now));
+      row.session_id, setCookie.name, setCookie.value, now, now,
+      row.id, expected));
   }
   writes.push(stmt(db,
     `UPDATE router_proxy_requests
         SET status = 'done', response_status = ?,
             response_headers_json = ?, response_content_length = ?,
-            redirect_json = NULL, redirect_blocked = 0,
+            redirect_json = NULL, redirect_blocked = ?,
             received_bytes = ?, chunks_received = ?,
             request_headers_json = NULL, request_body_base64 = NULL,
             lease_until = NULL, completed_at = ?,
@@ -5857,6 +6149,7 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
       WHERE id = ? AND status IN ('delivered', 'receiving')
         AND chunks_received = ?`,
     responseStatus, JSON.stringify(responseHeaders),
+    redirectBlocked ? 1 : 0,
     bodyBytes.length, bodyBytes.length,
     storedChunks.length, now, resultExpires, row.id, expected));
   let results;
@@ -5887,6 +6180,15 @@ async function handleMikrotikProxyResultRaw(request, env, db, requestId) {
       receivedBytes: current?.received_bytes || 0,
       chunksReceived: current?.chunks_received || 0,
     });
+  }
+  if (responseStatus === 200 && !truncated
+      && /text\/html/i.test(contentType)) {
+    await proxyPrefetchAssets(db, session, row, bodyBytes, requestHeaders);
+  }
+  // sync-leve-26 piggyback: RB pede o proximo job ja na resposta
+  // deste resultado (metade dos HTTPS/TLS por asset na RB).
+  if (request.headers.get("x-husky-want-next") === "1") {
+    return claimNextProxyJobResponse(db);
   }
   return json({
     ok: true, id: row.id, status: "done", responseStatus,
@@ -6385,7 +6687,7 @@ const ROUTES = [
   ["GET", /^\/v1\/app\/router-proxy\/sessions\/([^/]+)\/requests$/,
     (req, env, db, ctx, m, url) => handleProxyRequestBatch(req, env, db, safeDecode(m[1]), url)],
   ["GET", /^\/v1\/app\/router-proxy\/sessions\/([^/]+)\/requests\/([^/]+)$/,
-    (req, env, db, ctx, m) => handleGetProxyRequest(req, env, db, safeDecode(m[1]), safeDecode(m[2]))],
+    (req, env, db, ctx, m, url) => handleGetProxyRequest(req, env, db, safeDecode(m[1]), safeDecode(m[2]), url)],
   ["POST", /^\/v1\/mikrotik\/heartbeat$/, (req, env, db) => handleHeartbeat(req, env, db)],
   ["POST", /^\/v1\/mikrotik\/events$/, (req, env, db, ctx) => handleEvents(req, env, db, ctx)],
   ["POST", /^\/v1\/mikrotik\/snapshot$/, (req, env, db, ctx) => handleSnapshot(req, env, db, ctx)],

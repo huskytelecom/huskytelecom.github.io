@@ -98,8 +98,8 @@ export async function sendPush(env, db, title, body, data = {}) {
             AND t.revoked_at IS NULL
            LEFT JOIN app_users u ON u.id = d.user_id
           WHERE d.fcm_token IS NOT NULL AND d.fcm_token != ''
-            AND (d.user_id IS NULL
-              OR (u.id IS NOT NULL AND u.disabled_at IS NULL))`,
+            AND d.user_id IS NOT NULL
+            AND u.id IS NOT NULL AND u.disabled_at IS NULL`,
       )
       .all();
     const byToken = new Map();
