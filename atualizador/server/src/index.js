@@ -49,7 +49,7 @@ import { parseUsername } from "./parser.js";
 import { sendPush } from "./push.js";
 import { matchOpticalReadings, normalizeMac, normalizeReading } from "./optical.js";
 
-const SERVER_VERSION = "sync-leve-23-login-redirect";
+const SERVER_VERSION = "sync-leve-24-rapido";
 const DEFAULT_LOGIN_USERNAMES = { father: "antonioadminisp", admin: "ceohuskyisp" };
 // Alias temporário: o nome antigo continua entrando na mesma conta do pai,
 // mas nenhuma tela/resposta nova mostra ou grava esse nome.
@@ -4981,6 +4981,24 @@ async function handleCreateProxyRequest(request, env, db, sessionId) {
     return json({
       ok: true, serverVersion: SERVER_VERSION,
       request: proxyRequestView(row),
+    }, 202);
+  }
+  // sync-leve-24: asset estatico repetido na mesma sessao (WebView
+  // pede 2x) reaproveita o request que ja esta na fila/pronto, em
+  // vez de ocupar a RB de novo. So GET css/js/imagem/fonte.
+  if (method === "GET"
+      && /\.(?:css|m?js|png|jpe?g|gif|webp|svg|woff2?|ttf)$/i.test(path)) {
+    const dup = await one(db,
+      `SELECT * FROM router_proxy_requests
+        WHERE session_id = ? AND method = 'GET' AND path = ?
+          AND COALESCE(query,'') = COALESCE(?,'')
+          AND status IN ('queued','delivered','receiving','done')
+          AND (status != 'done' OR response_status = 200)
+        ORDER BY created_at DESC LIMIT 1`,
+      session.id, path, query);
+    if (dup) return json({
+      ok: true, serverVersion: SERVER_VERSION,
+      request: proxyRequestView(dup), deduplicated: true,
     }, 202);
   }
   const headers = sanitizeProxyStoredHeaders(

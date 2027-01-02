@@ -1,5 +1,5 @@
 {
-  "version": "sync-leve-23-login-redirect",
+  "version": "sync-leve-24-rapido",
   "base": "https://huskytelecom.github.io/atualizador/",
   "files": [
     {
@@ -108,7 +108,7 @@
     },
     {
       "path": "server/src/index.js",
-      "sha256": "daccc08f40251d40d25ba39478abd4e6d6ead787f4eaf7abe5f40f839657dba7"
+      "sha256": "513ed7822ad63da260ea34dd8b8b12685fe61f79eba1937e2624cb076963fc28"
     },
     {
       "path": "server/src/optical.js",
