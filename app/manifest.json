@@ -1,7 +1,8 @@
 {
   "versionCode": 64,
   "versionName": "5.0.14",
-  "apkUrl": "https://muse.ai/files/1529436480252663/1892808904959377/smzwwufjrj1xe9vqi4iu32ud/HuskyApp-5.0.14.apk",
+  "apkUrl": "https://muse.ai/files/1529436480252663/1878957310046661/tnxjn045zmg46kc7lhq5c9ax/HuskyApp-5.0.14.apk",
   "sha256": "637e785853220d4e080832ebb9089f8b7ddfe8f0a15dab35cfc9e8098e885b07",
-  "notes": "Roteador mais rapido: espera inteligente do servidor e mais arquivos em paralelo. Visual A+B mantido."
+  "size": 201439,
+  "notes": "Visual novo mais simples de entender: painel escuro premium, botoes grandes na ficha do cliente, textos em portugues simples e fonte nova legivel com numeros alinhados."
 }
